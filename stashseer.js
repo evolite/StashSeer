@@ -90,11 +90,6 @@ const Validator = {
   },
 };
 
-// Helper to get fresh config (used dynamically instead of caching)
-function getFreshConfig() {
-  return getConfig();
-}
-
 function isWhisparrConfigured(cfg) {
   return !!(cfg && cfg.whisparrBaseUrl && cfg.whisparrApiKey &&
             Array.isArray(cfg.whisparrRootFolders) && cfg.whisparrRootFolders.length > 0);
@@ -510,7 +505,7 @@ body {
     }
     
     // Multiple folders - prompt user to select
-    return await showRootFolderSelectionDialog(folders);
+    return showRootFolderSelectionDialog(folders);
   }
 
   /** Create Whisparr/Stash control buttons and status updater. */
@@ -529,7 +524,7 @@ body {
     whisparrButtonElm.innerHTML = `${icons.whisparr}<span>Whisparr</span>`;
     whisparrButtonElm.classList.add('btn-whisparr');
     whisparrButtonElm.addEventListener('click', () => {
-      const config = getFreshConfig();
+      const config = getConfig();
       openInNewTab(config.whisparrBaseUrl);
     });
 
@@ -537,7 +532,7 @@ body {
     stashButtonElm.innerHTML = `${icons.stash}<span>Stash</span>`;
     stashButtonElm.classList.add('btn-stash');
     stashButtonElm.addEventListener('click', () => {
-      const config = getFreshConfig();
+      const config = getConfig();
       openInNewTab(config.localStashRootUrl);
     });
 
@@ -604,9 +599,9 @@ body {
     }
 
     updateStatus('Loading...');
-    const _initCfg = getFreshConfig();
-    if (!isWhisparrConfigured(_initCfg)) whisparrButtonElm.style.display = 'none';
-    if (!isStashConfigured(_initCfg)) stashButtonElm.style.display = 'none';
+    const cfg = getConfig();
+    if (!isWhisparrConfigured(cfg)) whisparrButtonElm.style.display = 'none';
+    if (!isStashConfigured(cfg)) stashButtonElm.style.display = 'none';
     containerElm.appendChild(dlButtonElm);
     containerElm.appendChild(whisparrButtonElm);
     containerElm.appendChild(stashButtonElm);
@@ -1002,14 +997,6 @@ body {
     CleanupManager.cleanup();
   });
 
-  // Also cleanup on page visibility change (when tab becomes hidden)
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      // Optionally reduce polling frequency when tab is hidden
-      // For now, we keep normal polling but could implement this optimization
-    }
-  });
-
   // Queue polling management with proper cleanup
   const QueuePollingManager = {
     activePollers: new Map(), // movieId -> { intervalId, updateStatus, startTime }
@@ -1125,7 +1112,7 @@ body {
             if (movie && movie.hasFile) {
               const localStashSceneId = await getLocalStashSceneId(movie);
               if (localStashSceneId) {
-                const config = getFreshConfig();
+                const config = getConfig();
                 const stashUrl = `${config.localStashRootUrl}/scenes/${localStashSceneId}`;
                 updateStatus({
                   button: `${icons.play}<span>Play</span>`,
@@ -1173,7 +1160,7 @@ body {
      * @returns {void}
      */
     stopAllPolling() {
-      for (const [movieId, pollerInfo] of this.activePollers) {
+      for (const pollerInfo of this.activePollers.values()) {
         clearInterval(pollerInfo.intervalId);
       }
       this.activePollers.clear();
@@ -1243,7 +1230,7 @@ body {
         });
         return;
       }
-      const config = getFreshConfig();
+      const config = getConfig();
       const stashUrl = `${config.localStashRootUrl}/scenes/${localStashSceneId}`;
       updateStatus({
         button: `${icons.play}<span>Play</span>`,
@@ -1408,7 +1395,7 @@ body {
 
   /** Check availability in Stash first, then Whisparr. */
   async function checkIfAvailable(stashId, updateStatus) {
-    const cfg = getFreshConfig();
+    const cfg = getConfig();
     const stashEnabled = isStashConfigured(cfg);
     const whisparrEnabled = isWhisparrConfigured(cfg);
 
@@ -1568,7 +1555,7 @@ body {
         throw new Error('Root folder selection cancelled or unavailable');
       }
 
-      return await fetchWhisparr('/movie', {
+      return fetchWhisparr('/movie', {
         body: {
           addOptions: {
             monitor: 'none',
@@ -1863,7 +1850,7 @@ body {
 
   // Create fetch functions that read config dynamically
   function fetchWhisparr(subPath, options = {}, config = null) {
-    const cfg = config || getFreshConfig();
+    const cfg = config || getConfig();
     const fetchFn = factoryFetchApi(
       `${cfg.whisparrBaseUrl}/api/v3/`, 
       { 'X-Api-Key': cfg.whisparrApiKey },
@@ -1876,7 +1863,7 @@ body {
   }
 
   function fetchLocalStash(subPath, options = {}, config = null) {
-    const cfg = config || getFreshConfig();
+    const cfg = config || getConfig();
     const fetchFn = factoryFetchApi(
       `${cfg.localStashRootUrl}/graphql`,
       { ApiKey: cfg.stashApiKey },
@@ -1958,8 +1945,6 @@ body {
             method,
             mode: 'cors',
             credentials: 'omit',
-            ...options,
-            method, // ensure method is not overridden by spread
             headers,
             body,
             signal: controller.signal,
