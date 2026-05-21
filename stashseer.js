@@ -736,7 +736,7 @@ body {
     setSaveVisibility(false);
 
     // Handle Test Connections
-    testBtn?.addEventListener('click', async () => {
+    testBtn.addEventListener('click', async () => {
       testResults.innerHTML = '';
       testSpinner.style.display = 'inline-block';
       testBtn.disabled = true;
@@ -1259,7 +1259,8 @@ body {
   /** Handle a monitored scene and check if it is in queue. */
   async function handleMonitoredScene(whisparrScene, updateStatus) {
     try {
-      const queue = await fetchWhisparr('/queue/details?all=true');
+      const queueRaw = await fetchWhisparr('/queue/details?all=true');
+      const queue = Array.isArray(queueRaw) ? queueRaw : (Array.isArray(queueRaw?.records) ? queueRaw.records : []);
       const qItem = queue.find((q) => q.movieId === whisparrScene.id);
       if (qItem) {
         await handleSceneInQueue(whisparrScene, updateStatus);
