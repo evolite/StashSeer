@@ -696,6 +696,7 @@ body {
           <div id="rootFolderCheckboxes" style="max-height: 200px; overflow-y: auto; border: 1px solid #4a5568; border-radius: 0.25rem; padding: 0.5rem; background: #1a202c;"></div>
           <div style="margin-top: 0.5rem; font-size: 0.875rem; color: #cbd5e0;">You can select multiple folders. When adding scenes, you'll be prompted to choose one if multiple are configured.</div>
         </div>
+        <div id="validationError" style="display:none; color: #feb2b2; font-size: 0.875rem; margin-bottom: 0.5rem;"></div>
         <div style="display: flex; gap: 1rem; justify-content: flex-end;">
           <button type="button" id="cancelBtn" style="padding: 0.5rem 1rem; border: 1px solid #4a5568; border-radius: 0.25rem; background: #4a5568; color: white; cursor: pointer;">Cancel</button>
           <button type="button" id="testBtn" style="padding: 0.5rem 1rem; border: 1px solid #4d9fff; border-radius: 0.25rem; background: #4d9fff; color: white; cursor: pointer;">Test Connections</button>
@@ -714,8 +715,13 @@ body {
     const testBtn = content.querySelector('#testBtn');
     const testSpinner = content.querySelector('#testSpinner');
     const testResults = content.querySelector('#testResults');
+    const validationError = content.querySelector('#validationError');
     const rootFolderSelectRow = content.querySelector('#rootFolderSelectRow');
     const rootFolderCheckboxes = content.querySelector('#rootFolderCheckboxes');
+    const showValidationError = (msg) => {
+      validationError.textContent = msg;
+      validationError.style.display = msg ? 'block' : 'none';
+    };
     const setSaveVisibility = (visible) => {
       if (!saveBtn) return;
       saveBtn.style.display = visible ? 'inline-block' : 'none';
@@ -852,60 +858,56 @@ body {
 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      showValidationError('');
       const formData = new FormData(form);
-      // Get all selected root folders
       const selectedFolders = Array.from(rootFolderCheckboxes.querySelectorAll('input[type="checkbox"]:checked')).map(cb => cb.value);
-      
+
       const newConfig = {
         whisparrBaseUrl: formData.get('whisparrBaseUrl'),
         whisparrApiKey: formData.get('whisparrApiKey'),
         localStashRootUrl: formData.get('localStashRootUrl'),
         stashApiKey: formData.get('stashApiKey'),
-        whisparrRootFolders: selectedFolders, // Array of selected root folders
+        whisparrRootFolders: selectedFolders,
         cfAccessClientId: formData.get('cfAccessClientId'),
         cfAccessClientSecret: formData.get('cfAccessClientSecret'),
         whisparrNeedsCloudflare: formData.get('whisparrNeedsCloudflare') === 'on',
         stashNeedsCloudflare: formData.get('stashNeedsCloudflare') === 'on',
       };
 
-      // Validate per-service: if any field is filled for a service, require the full pair + valid URL
       if (newConfig.whisparrBaseUrl || newConfig.whisparrApiKey) {
         if (!newConfig.whisparrBaseUrl || !newConfig.whisparrApiKey) {
-          alert('Both Whisparr URL and API Key are required when configuring Whisparr.');
+          showValidationError('Both Whisparr URL and API Key are required when configuring Whisparr.');
           return;
         }
         try { new URL(newConfig.whisparrBaseUrl); } catch (_) {
-          alert('Invalid Whisparr URL format!');
+          showValidationError('Invalid Whisparr URL format.');
           return;
         }
       }
 
       if (newConfig.localStashRootUrl || newConfig.stashApiKey) {
         if (!newConfig.localStashRootUrl || !newConfig.stashApiKey) {
-          alert('Both Stash URL and API Key are required when configuring Stash.');
+          showValidationError('Both Stash URL and API Key are required when configuring Stash.');
           return;
         }
         try { new URL(newConfig.localStashRootUrl); } catch (_) {
-          alert('Invalid Stash URL format!');
+          showValidationError('Invalid Stash URL format.');
           return;
         }
       }
 
-      // At least one service must be configured
       if (!newConfig.whisparrApiKey && !newConfig.stashApiKey) {
-        alert('Please configure at least one service (Whisparr or Stash).');
+        showValidationError('Please configure at least one service (Whisparr or Stash).');
         return;
       }
 
-      // Root folders required only when Whisparr is configured
       if (newConfig.whisparrApiKey && selectedFolders.length === 0) {
-        alert('Please run Test Connections and select at least one Whisparr root folder before saving.');
+        showValidationError('Please run Test Connections and select at least one Whisparr root folder before saving.');
         return;
       }
 
       setConfig(newConfig);
       document.body.removeChild(dialog);
-      alert('Settings saved! Refresh the page to apply changes.');
     });
 
     cancelBtn.addEventListener('click', () => {
@@ -1118,10 +1120,7 @@ body {
                   button: `${icons.play}<span>Play</span>`,
                   className: 'btn-play',
                   extra: '',
-                  onClick: () => {
-                    const newWindow = window.open(stashUrl, '_blank');
-                    if (newWindow) newWindow.focus();
-                  },
+                  onClick: () => openInNewTab(stashUrl),
                 });
             return;
           }
