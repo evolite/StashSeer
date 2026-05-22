@@ -378,6 +378,58 @@ body {
    * @returns {Promise<string|null>} Selected folder path or null if cancelled
    */
   async function showRootFolderSelectionDialog(folders) {
+    let selectedFolder = null;
+
+    function resetFolderLabelStyles(folderList) {
+      for (const l of folderList.querySelectorAll('label')) {
+        l.style.borderColor = '#4a5568';
+        l.style.background = '#1a202c';
+      }
+    }
+
+    function buildFolderRadioItem(folder, index, confirmBtn, folderList) {
+      const label = document.createElement('label');
+      label.style.cssText = 'display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem; cursor: pointer; margin: 0.5rem 0; border: 1px solid #4a5568; border-radius: 0.25rem; background: #1a202c; transition: all 0.2s;';
+      label.style.color = 'white';
+
+      const radio = document.createElement('input');
+      radio.type = 'radio';
+      radio.name = 'rootFolder';
+      radio.value = folder;
+      radio.style.cssText = 'width: 1.25rem; height: 1.25rem; cursor: pointer;';
+
+      if (index === 0) {
+        radio.checked = true;
+        selectedFolder = folder;
+        confirmBtn.disabled = false;
+        confirmBtn.style.opacity = '1';
+      }
+
+      radio.addEventListener('change', () => {
+        if (radio.checked) {
+          selectedFolder = folder;
+          confirmBtn.disabled = false;
+          confirmBtn.style.opacity = '1';
+          resetFolderLabelStyles(folderList);
+          label.style.borderColor = '#4d9fff';
+          label.style.background = '#2c5282';
+        }
+      });
+
+      const span = document.createElement('span');
+      span.textContent = folder;
+
+      label.appendChild(radio);
+      label.appendChild(span);
+
+      if (index === 0) {
+        label.style.borderColor = '#4d9fff';
+        label.style.background = '#2c5282';
+      }
+
+      return label;
+    }
+
     return new Promise((resolve) => {
       const dialog = document.createElement('div');
       dialog.style.cssText = `
@@ -419,54 +471,10 @@ body {
       const folderList = content.querySelector('#folderList');
       const cancelBtn = content.querySelector('#cancelFolderBtn');
       const confirmBtn = content.querySelector('#confirmFolderBtn');
-      let selectedFolder = null;
 
-      // Create radio buttons for each folder
-      folders.forEach((folder, index) => {
-        const label = document.createElement('label');
-        label.style.cssText = 'display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem; cursor: pointer; margin: 0.5rem 0; border: 1px solid #4a5568; border-radius: 0.25rem; background: #1a202c; transition: all 0.2s;';
-        label.style.color = 'white';
-        
-        const radio = document.createElement('input');
-        radio.type = 'radio';
-        radio.name = 'rootFolder';
-        radio.value = folder;
-        radio.style.cssText = 'width: 1.25rem; height: 1.25rem; cursor: pointer;';
-        if (index === 0) {
-          radio.checked = true;
-          selectedFolder = folder;
-          confirmBtn.disabled = false;
-          confirmBtn.style.opacity = '1';
-        }
-        
-        radio.addEventListener('change', () => {
-          if (radio.checked) {
-            selectedFolder = folder;
-            confirmBtn.disabled = false;
-            confirmBtn.style.opacity = '1';
-            // Update visual selection
-            folderList.querySelectorAll('label').forEach(l => {
-              l.style.borderColor = '#4a5568';
-              l.style.background = '#1a202c';
-            });
-            label.style.borderColor = '#4d9fff';
-            label.style.background = '#2c5282';
-          }
-        });
-        
-        const span = document.createElement('span');
-        span.textContent = folder;
-        
-        label.appendChild(radio);
-        label.appendChild(span);
-        folderList.appendChild(label);
-        
-        // Set initial selection styling
-        if (index === 0) {
-          label.style.borderColor = '#4d9fff';
-          label.style.background = '#2c5282';
-        }
-      });
+      for (const [index, folder] of folders.entries()) {
+        folderList.appendChild(buildFolderRadioItem(folder, index, confirmBtn, folderList));
+      }
 
       cancelBtn.addEventListener('click', () => {
         dialog.remove();
@@ -733,6 +741,11 @@ body {
       saveBtn.style.opacity = enabled ? '1' : '0.6';
       saveBtn.style.cursor = enabled ? 'pointer' : 'not-allowed';
     };
+    function getCheckedFolderValues() {
+      return Array.from(rootFolderCheckboxes.querySelectorAll('input[type="checkbox"]:checked'))
+        .map(cb => cb.value);
+    }
+
     // Hide Save until test runs successfully
     setSaveVisibility(false);
 
@@ -836,7 +849,7 @@ body {
 
         // Allow Save when at least one service is configured+OK, and root folders selected if Whisparr is configured+OK
         const updateSaveButton = () => {
-          const selectedFolders = Array.from(rootFolderCheckboxes.querySelectorAll('input[type="checkbox"]:checked')).map(cb => cb.value);
+          const selectedFolders = getCheckedFolderValues();
           const whisparrOk = !whisparrFilled || whisparrRes.ok;
           const stashOk = !stashFilled || stashRes.ok;
           const atLeastOne = (whisparrFilled && whisparrRes.ok) || (stashFilled && stashRes.ok);
@@ -941,38 +954,40 @@ body {
     parentElement.appendChild(downloadElm);
   }
 
+  async function handleSceneInfoNode(node) {
+    if (node.nodeType !== 1 || !node.classList.contains('scene-info')) return;
+    try {
+      QueuePollingManager.stopAllPolling();
+      const tabs = document.querySelector('.NarrowPage > .nav-tabs');
+      if (tabs) {
+        const existing = tabs.querySelector('.downloadInWhisparr');
+        if (existing) existing.remove();
+      }
+
+      const { downloadElm, updateStatus } = createButton();
+      await addButtonToScenePage(downloadElm);
+      const stashId = location.pathname.split('/')[2];
+
+      if (!Validator.isValidStashId(stashId)) {
+        ErrorHandler.logError('Scene ID validation', new Error('Invalid stashId format'), stashId);
+        updateStatus({
+          button: `${icons.error}<span>Error</span>`,
+          className: 'btn-error',
+          extra: 'Invalid scene ID format',
+        });
+        return;
+      }
+
+      await checkIfAvailable(stashId, updateStatus);
+    } catch (error) {
+      ErrorHandler.logError('Button addition to scene page', error);
+    }
+  }
+
   const observer = new MutationObserver(async (mutations) => {
     for (const mutation of mutations) {
       for (const node of mutation.addedNodes) {
-        if (node.nodeType === 1 && node.classList.contains('scene-info')) {
-          try {
-            QueuePollingManager.stopAllPolling();
-            const tabs = document.querySelector('.NarrowPage > .nav-tabs');
-            if (tabs) {
-              const existing = tabs.querySelector('.downloadInWhisparr');
-              if (existing) existing.remove();
-            }
-
-            const { downloadElm, updateStatus } = createButton();
-            await addButtonToScenePage(downloadElm);
-            const stashId = location.pathname.split('/')[2];
-            
-            // Validate stashId (StashDB uses UUID format)
-            if (!Validator.isValidStashId(stashId)) {
-              ErrorHandler.logError('Scene ID validation', new Error('Invalid stashId format'), stashId);
-              updateStatus({
-                button: `${icons.error}<span>Error</span>`,
-                className: 'btn-error',
-                extra: 'Invalid scene ID format',
-              });
-              return;
-            }
-            
-            await checkIfAvailable(stashId, updateStatus);
-          } catch (error) {
-            ErrorHandler.logError('Button addition to scene page', error);
-          }
-        }
+        await handleSceneInfoNode(node);
       }
     }
   });
@@ -1884,6 +1899,37 @@ body {
    * @returns {Function} Fetch wrapper function
    */
   function factoryFetchApi(baseUrl, defaultHeaders, addCloudflareHeaders = false, defaultTimeoutMs = 15000, cfAccessClientId = null, cfAccessClientSecret = null) {
+    function buildHeaders(hasBody, options) {
+      return {
+        ...defaultHeaders,
+        ...(hasBody && typeof options.body === 'object' && { 'Content-Type': 'application/json' }),
+        ...(options.headers || {}),
+        ...(addCloudflareHeaders && cfAccessClientId ? { 'CF-Access-Client-Id': cfAccessClientId } : {}),
+        ...(addCloudflareHeaders && cfAccessClientSecret ? { 'CF-Access-Client-Secret': cfAccessClientSecret } : {}),
+      };
+    }
+
+    async function attemptRequest(subPath, options, controller, timeoutId) {
+      const hasBody = options.body !== undefined && options.body !== null;
+      const method = options.method || (hasBody ? 'POST' : 'GET');
+      const headers = buildHeaders(hasBody, options);
+      const url = new URL(String(subPath || '').replaceAll(/^\/*/g, ''), baseUrl);
+      const body = hasBody && typeof options.body === 'object' ? JSON.stringify(options.body) : options.body;
+
+      const res = await fetch(url, {
+        method, mode: 'cors', credentials: 'omit', headers, body, signal: controller.signal,
+      }).finally(() => clearTimeout(timeoutId));
+
+      if (!res.ok) {
+        const parsed = await res.json().catch(() => undefined);
+        const error = new Error(`HTTP ${res.status}: ${res.statusText}`);
+        error.statusCode = res.status;
+        error.resBody = parsed;
+        throw error;
+      }
+      return res.json();
+    }
+
     return async (subPath, options = {}) => {
       const retryAttempts = Number.isFinite(options.retryAttempts) ? options.retryAttempts : 2;
       const retryDelayMs = Number.isFinite(options.retryDelayMs) ? options.retryDelayMs : 1000;
@@ -1897,53 +1943,16 @@ body {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs ?? defaultTimeoutMs);
         try {
-          const hasBody = options.body !== undefined && options.body !== null;
-          const method = options.method || (hasBody ? 'POST' : 'GET');
-
-          const headers = {
-            ...defaultHeaders,
-            ...(hasBody && typeof options.body === 'object' && { 'Content-Type': 'application/json' }),
-            ...(options.headers || {}),
-            ...(addCloudflareHeaders && cfAccessClientId ? { 'CF-Access-Client-Id': cfAccessClientId } : {}),
-            ...(addCloudflareHeaders && cfAccessClientSecret ? { 'CF-Access-Client-Secret': cfAccessClientSecret } : {}),
-          };
-
-          const url = new URL(String(subPath || '').replaceAll(/^\/*/g, ''), baseUrl);
-          const body = hasBody && typeof options.body === 'object' ? JSON.stringify(options.body) : options.body;
-
-          const res = await fetch(url, {
-            method,
-            mode: 'cors',
-            credentials: 'omit',
-            headers,
-            body,
-            signal: controller.signal,
-          }).finally(() => clearTimeout(timeoutId));
-
-          if (!res.ok) {
-            const parsed = await res.json().catch(() => undefined);
-            const error = new Error(`HTTP ${res.status}: ${res.statusText}`);
-            error.statusCode = res.status;
-            error.resBody = parsed;
-            // Decide whether to retry
-            if (attempt < retryAttempts && retryOnStatus.includes(res.status)) {
-              const backoff = retryDelayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 250);
-              await new Promise((r) => setTimeout(r, backoff));
-              continue;
-            }
-            throw error;
-          }
-          return res.json();
+          return await attemptRequest(subPath, options, controller, timeoutId);
         } catch (err) {
           lastError = err;
           const isAbortError = err?.name === 'AbortError';
-          const isNetwork = err && (isAbortError || err.message === 'Failed to fetch');
-          if (attempt < retryAttempts && retryOnNetworkErrors && isNetwork) {
-            const backoff = retryDelayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 250);
-            await new Promise((r) => setTimeout(r, backoff));
-            continue;
-          }
-          throw err;
+          const isNetwork = isAbortError || err.message === 'Failed to fetch';
+          const shouldRetryStatus = err.statusCode !== undefined && retryOnStatus.includes(err.statusCode);
+          const canRetry = attempt < retryAttempts && (shouldRetryStatus || (retryOnNetworkErrors && isNetwork));
+          if (!canRetry) throw err;
+          const backoff = retryDelayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 250);
+          await new Promise((r) => setTimeout(r, backoff));
         }
       }
       throw lastError;
