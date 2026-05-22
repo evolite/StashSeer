@@ -377,15 +377,15 @@ body {
    * @param {Array<string>} folders - Array of root folder paths
    * @returns {Promise<string|null>} Selected folder path or null if cancelled
    */
+  function resetFolderLabelStyles(folderList) {
+    for (const l of folderList.querySelectorAll('label')) {
+      l.style.borderColor = '#4a5568';
+      l.style.background = '#1a202c';
+    }
+  }
+
   async function showRootFolderSelectionDialog(folders) {
     let selectedFolder = null;
-
-    function resetFolderLabelStyles(folderList) {
-      for (const l of folderList.querySelectorAll('label')) {
-        l.style.borderColor = '#4a5568';
-        l.style.background = '#1a202c';
-      }
-    }
 
     function buildFolderRadioItem(folder, index, confirmBtn, folderList) {
       const label = document.createElement('label');
@@ -1903,7 +1903,7 @@ body {
       return {
         ...defaultHeaders,
         ...(hasBody && typeof options.body === 'object' && { 'Content-Type': 'application/json' }),
-        ...(options.headers || {}),
+        ...options.headers,
         ...(addCloudflareHeaders && cfAccessClientId ? { 'CF-Access-Client-Id': cfAccessClientId } : {}),
         ...(addCloudflareHeaders && cfAccessClientSecret ? { 'CF-Access-Client-Secret': cfAccessClientSecret } : {}),
       };
