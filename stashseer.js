@@ -1,3 +1,4 @@
+// fallow-ignore-file unused-file
 // ==UserScript==
 // @name         StashSeer
 // @namespace    http://tampermonkey.net/
@@ -44,9 +45,12 @@ function setConfig(config) {
   GM_setValue('whisparrBaseUrl', config.whisparrBaseUrl);
   GM_setValue('whisparrApiKey', config.whisparrApiKey);
   // Save as array - ensure it's always an array
-  const rootFolders = Array.isArray(config.whisparrRootFolders) 
-    ? config.whisparrRootFolders 
-    : (config.whisparrRootFolders ? [config.whisparrRootFolders] : []);
+  let rootFolders;
+  if (Array.isArray(config.whisparrRootFolders)) {
+    rootFolders = config.whisparrRootFolders;
+  } else {
+    rootFolders = config.whisparrRootFolders ? [config.whisparrRootFolders] : [];
+  }
   GM_setValue('whisparrRootFolders', rootFolders);
   // Keep old key for backward compatibility but prefer new array
   GM_setValue('localStashRootUrl', config.localStashRootUrl);
@@ -76,10 +80,7 @@ const Validator = {
 
   /** Validate Stash GraphQL response (findScenes). */
   isValidStashResponse(response) {
-    return response && 
-           response.data && 
-           response.data.findScenes && 
-           Array.isArray(response.data.findScenes.scenes);
+    return Array.isArray(response?.data?.findScenes?.scenes);
   },
 
   /** Validate Whisparr queue item. */
@@ -91,12 +92,12 @@ const Validator = {
 };
 
 function isWhisparrConfigured(cfg) {
-  return !!(cfg && cfg.whisparrBaseUrl && cfg.whisparrApiKey &&
+  return !!(cfg?.whisparrBaseUrl && cfg.whisparrApiKey &&
             Array.isArray(cfg.whisparrRootFolders) && cfg.whisparrRootFolders.length > 0);
 }
 
 function isStashConfigured(cfg) {
-  return !!(cfg && cfg.localStashRootUrl && cfg.stashApiKey);
+  return !!(cfg?.localStashRootUrl && cfg?.stashApiKey);
 }
 
 (async function () {
@@ -301,7 +302,7 @@ body {
     handleApiError(operation, error, updateStatus) {
       this.logError(`API Error in ${operation}`, error);
       let userMessage = `Error during ${operation}`;
-      if (error && error.statusCode) {
+      if (error?.statusCode) {
         userMessage += ` (HTTP ${error.statusCode})`;
       }
       updateStatus({
@@ -343,7 +344,7 @@ body {
       retryOnStatus: [429, 500, 502, 503, 504],
     }, config);
     if (!Array.isArray(folders)) {
-      throw new Error('Unexpected response for root folders');
+      throw new TypeError('Unexpected response for root folders');
     }
     return folders.map((f) => ({ id: f.id, path: f.path }));
   }
@@ -364,7 +365,7 @@ body {
       return true;
     } catch (err) {
       // Treat HTTP 400 with GraphQL error payload as reachable (auth/URL likely fine)
-      if (err && err.statusCode === 400 && err.resBody && (Array.isArray(err.resBody.errors) || typeof err.resBody.data !== 'undefined')) {
+      if (err?.statusCode === 400 && err.resBody && (Array.isArray(err.resBody.errors) || err.resBody.data !== undefined)) {
         return true;
       }
       throw err;
@@ -468,18 +469,18 @@ body {
       });
 
       cancelBtn.addEventListener('click', () => {
-        document.body.removeChild(dialog);
+        dialog.remove();
         resolve(null);
       });
 
       confirmBtn.addEventListener('click', () => {
-        document.body.removeChild(dialog);
+        dialog.remove();
         resolve(selectedFolder);
       });
 
       dialog.addEventListener('click', (e) => {
         if (e.target === dialog) {
-          document.body.removeChild(dialog);
+          dialog.remove();
           resolve(null);
         }
       });
@@ -563,12 +564,12 @@ body {
       const links = temp.querySelectorAll('a');
       for (const a of links) {
         const href = a.getAttribute('href') || '';
-        if (!/^https?:\/\//i.test(href)) {
-          const text = a.textContent || '';
-          a.replaceWith(document.createTextNode(text));
-        } else {
+        if (/^https?:\/\//i.test(href)) {
           a.rel = 'noopener noreferrer';
           a.target = '_blank';
+        } else {
+          const text = a.textContent || '';
+          a.replaceWith(document.createTextNode(text));
         }
       }
       element.innerHTML = temp.innerHTML;
@@ -578,17 +579,17 @@ body {
       if (typeof newStatus === 'string') {
         statusElm.innerHTML = escapeHtml(newStatus);
       } else {
-        if (typeof newStatus.button !== 'undefined') {
+        if (newStatus.button !== undefined) {
           dlButtonElm.innerHTML = newStatus.button;
         }
-        if (typeof newStatus.className !== 'undefined') {
+        if (newStatus.className !== undefined) {
           dlButtonElm.className = newStatus.className;
         }
-        if (typeof newStatus.extra !== 'undefined') {
+        if (newStatus.extra !== undefined) {
           // Controlled HTML with allowlist sanitizer
           setControlledHtml(statusElm, newStatus.extra);
         }
-        if (typeof newStatus.onClick !== 'undefined') {
+        if (newStatus.onClick !== undefined) {
           if (lastOnClickValue) {
             dlButtonElm.removeEventListener('click', lastOnClickValue);
           }
@@ -879,7 +880,7 @@ body {
           showValidationError('Both Whisparr URL and API Key are required when configuring Whisparr.');
           return;
         }
-        try { new URL(newConfig.whisparrBaseUrl); } catch (_) {
+        try { new URL(newConfig.whisparrBaseUrl); } catch {
           showValidationError('Invalid Whisparr URL format.');
           return;
         }
@@ -890,7 +891,7 @@ body {
           showValidationError('Both Stash URL and API Key are required when configuring Stash.');
           return;
         }
-        try { new URL(newConfig.localStashRootUrl); } catch (_) {
+        try { new URL(newConfig.localStashRootUrl); } catch {
           showValidationError('Invalid Stash URL format.');
           return;
         }
@@ -907,16 +908,16 @@ body {
       }
 
       setConfig(newConfig);
-      document.body.removeChild(dialog);
+      dialog.remove();
     });
 
     cancelBtn.addEventListener('click', () => {
-      document.body.removeChild(dialog);
+      dialog.remove();
     });
 
     dialog.addEventListener('click', (e) => {
       if (e.target === dialog) {
-        document.body.removeChild(dialog);
+        dialog.remove();
       }
     });
   }
@@ -945,7 +946,7 @@ body {
       for (const node of mutation.addedNodes) {
         if (node.nodeType === 1 && node.classList.contains('scene-info')) {
           try {
-            // Remove any existing controls to avoid duplicates and stale state
+            QueuePollingManager.stopAllPolling();
             const tabs = document.querySelector('.NarrowPage > .nav-tabs');
             if (tabs) {
               const existing = tabs.querySelector('.downloadInWhisparr');
@@ -1050,7 +1051,12 @@ body {
       }
 
         const queue = await fetchWhisparr('/queue/details?all=true');
-        const items = Array.isArray(queue) ? queue : (Array.isArray(queue?.records) ? queue.records : []);
+        let items;
+        if (Array.isArray(queue)) {
+          items = queue;
+        } else {
+          items = Array.isArray(queue?.records) ? queue.records : [];
+        }
         const item = items.find((q) => q.movieId === movieId);
       
         if (!item) {
@@ -1080,13 +1086,13 @@ body {
      * @returns {Object} Progress information
      */
     calculateProgress(item) {
-      if (typeof item.progress === 'number' && isFinite(item.progress)) {
+      if (typeof item.progress === 'number' && Number.isFinite(item.progress)) {
         const pct = Math.max(0, Math.min(100, Math.round(item.progress)));
         return { label: `${pct}%`, isComplete: pct >= 100, percent: pct };
       }
       const pickNumber = (...candidates) => {
         for (const v of candidates) {
-          if (typeof v === 'number' && isFinite(v)) return v;
+          if (typeof v === 'number' && Number.isFinite(v)) return v;
         }
         return null;
       };
@@ -1111,7 +1117,7 @@ body {
             const movies = await fetchWhisparr('/movie');
             const movie = movies.find((m) => m.id === movieId);
         
-            if (movie && movie.hasFile) {
+            if (movie?.hasFile) {
               const localStashSceneId = await getLocalStashSceneId(movie);
               if (localStashSceneId) {
                 const config = getConfig();
@@ -1260,7 +1266,12 @@ body {
   async function handleMonitoredScene(whisparrScene, updateStatus) {
     try {
       const queueRaw = await fetchWhisparr('/queue/details?all=true');
-      const queue = Array.isArray(queueRaw) ? queueRaw : (Array.isArray(queueRaw?.records) ? queueRaw.records : []);
+      let queue;
+      if (Array.isArray(queueRaw)) {
+        queue = queueRaw;
+      } else {
+        queue = Array.isArray(queueRaw?.records) ? queueRaw.records : [];
+      }
       const qItem = queue.find((q) => q.movieId === whisparrScene.id);
       if (qItem) {
         await handleSceneInQueue(whisparrScene, updateStatus);
@@ -1348,7 +1359,7 @@ body {
         className: 'btn-monitor',
         extra: '',
         onClick: async () => {
-          if (!whisparrScene || !whisparrScene.id) {
+          if (!whisparrScene?.id) {
           ErrorHandler.logError('Monitoring toggle', new Error('Scene not found'));
             return;
           }
@@ -1370,7 +1381,7 @@ body {
         className: 'btn-monitor',
         extra: '',
         onClick: async () => {
-          if (!whisparrScene || !whisparrScene.id) {
+          if (!whisparrScene?.id) {
             // Scene doesn't exist yet, add it as monitored
             try {
             whisparrScene = await ensureSceneAddedAsMonitored(whisparrScene.stashId);
@@ -1536,47 +1547,6 @@ body {
     }
     
     return scene || null;
-  }
-
-  /**
-   * Ensures a scene is added to Whisparr (unmonitored)
-   * @param {string} stashId - The StashDB scene ID
-   * @returns {Promise<Object>} The Whisparr scene object
-   */
-  async function ensureSceneAdded(stashId) {
-    const scene = await fetchSceneWithQueueStatus(stashId);
-    if (scene) {
-      return scene;
-    }
-
-    try {
-      const rootFolderPath = await getRootFolderPath();
-      if (!rootFolderPath) {
-        throw new Error('Root folder selection cancelled or unavailable');
-      }
-
-      return fetchWhisparr('/movie', {
-        body: {
-          addOptions: {
-            monitor: 'none',
-            searchForMovie: false,
-          },
-          foreignId: stashId,
-          monitored: false,
-          qualityProfileId: DEFAULT_QUALITY_PROFILE_ID,
-          rootFolderPath: rootFolderPath,
-          stashId,
-          tags: [],
-          title: 'added via stashdb extension',
-        },
-        retryAttempts: 3,
-        retryDelayMs: 1500,
-        retryOnStatus: [400, 409, 429, 500, 502, 503, 504],
-      });
-    } catch (error) {
-      ErrorHandler.logError('Adding scene to Whisparr', error);
-      throw error;
-    }
   }
 
   /**
@@ -1768,7 +1738,7 @@ body {
       }
       
       const scene = stashRes.data.findScenes.scenes[0];
-      if (scene && scene.id) {
+      if (scene?.id) {
         return scene.id;
       }
     } catch (error) {
@@ -1804,7 +1774,7 @@ body {
       }
       
       const scene = stashRes.data.findScenes.scenes[0];
-      if (scene && scene.id) {
+      if (scene?.id) {
         return scene.id;
       }
     } catch (error) {
@@ -1895,8 +1865,8 @@ body {
     if (newWindow) {
       try {
         newWindow.opener = null;
-      } catch (_) {
-        // Ignore if opener cannot be set
+      } catch {
+        // Cross-origin restriction; opener reset is best-effort
       }
       newWindow.focus();
     } else {
@@ -1932,13 +1902,13 @@ body {
 
           const headers = {
             ...defaultHeaders,
-            ...(hasBody && typeof options.body === 'object' ? { 'Content-Type': 'application/json' } : {}),
+            ...(hasBody && typeof options.body === 'object' && { 'Content-Type': 'application/json' }),
             ...(options.headers || {}),
             ...(addCloudflareHeaders && cfAccessClientId ? { 'CF-Access-Client-Id': cfAccessClientId } : {}),
             ...(addCloudflareHeaders && cfAccessClientSecret ? { 'CF-Access-Client-Secret': cfAccessClientSecret } : {}),
           };
 
-          const url = new URL(String(subPath || '').replace(/^\/*/g, ''), baseUrl);
+          const url = new URL(String(subPath || '').replaceAll(/^\/*/g, ''), baseUrl);
           const body = hasBody && typeof options.body === 'object' ? JSON.stringify(options.body) : options.body;
 
           const res = await fetch(url, {
@@ -1951,10 +1921,7 @@ body {
           }).finally(() => clearTimeout(timeoutId));
 
           if (!res.ok) {
-            let parsed;
-            try {
-              parsed = await res.json();
-            } catch (_) {}
+            const parsed = await res.json().catch(() => undefined);
             const error = new Error(`HTTP ${res.status}: ${res.statusText}`);
             error.statusCode = res.status;
             error.resBody = parsed;
@@ -1969,7 +1936,7 @@ body {
           return res.json();
         } catch (err) {
           lastError = err;
-          const isAbortError = err && (err.name === 'AbortError');
+          const isAbortError = err?.name === 'AbortError';
           const isNetwork = err && (isAbortError || err.message === 'Failed to fetch');
           if (attempt < retryAttempts && retryOnNetworkErrors && isNetwork) {
             const backoff = retryDelayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 250);
