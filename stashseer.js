@@ -955,7 +955,11 @@ body {
   }
 
   async function handleSceneInfoNode(node) {
-    if (node.nodeType !== 1 || !node.classList.contains('scene-info')) return;
+    if (node.nodeType !== 1) return;
+    // The added node may be the .scene-info element itself, or a wrapper that
+    // contains it (React often re-inserts a parent when navigating back into a
+    // scene). Handle both so the button injects without needing a refresh.
+    if (!node.classList.contains('scene-info') && !node.querySelector('.scene-info')) return;
     try {
       QueuePollingManager.stopAllPolling();
       const tabs = document.querySelector('.NarrowPage > .nav-tabs');
