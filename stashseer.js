@@ -2,8 +2,8 @@
 // ==UserScript==
 // @name         StashSeer
 // @namespace    http://tampermonkey.net/
-// @version      0.3.4
-// @description  Integration between StashDB, Whisparr, and Stash - adds download/monitor/play buttons to StashDB scene pages
+// @version      0.4.0
+// @description  Integration between StashDB, Whisparr, and Stash - adds download/monitor/play buttons to StashDB scene pages and scene cards
 // @author       AI Guided
 // @match        https://stashdb.org/
 // @match        https://stashdb.org/*
@@ -269,6 +269,16 @@ body {
 .downloadInWhisparr span a:hover {
   color: #80b3ff;
   text-decoration: underline;
+}
+
+.stashseer-card-btn {
+  margin-top: 0.35rem;
+}
+
+.stashseer-card-btn button {
+  height: 1.75em;
+  padding: 0.2em 0.5em;
+  font-size: 0.8rem;
 }
 
 `);
@@ -619,6 +629,31 @@ body {
     return { downloadElm: containerElm, updateStatus };
   }
 
+  /** Create a minimal action button for scene cards (no Whisparr/Stash/Settings buttons). */
+  function createCardButton() {
+    const containerElm = document.createElement('div');
+    const dlButtonElm = document.createElement('button');
+    containerElm.classList.add('downloadInWhisparr', 'stashseer-card-btn');
+    dlButtonElm.innerHTML = `${icons.loading}<span>...</span>`;
+    dlButtonElm.classList.add('btn-loading');
+    containerElm.appendChild(dlButtonElm);
+
+    let lastOnClickValue;
+
+    function updateStatus(newStatus) {
+      if (typeof newStatus === 'string') return;
+      if (newStatus.button !== undefined) dlButtonElm.innerHTML = newStatus.button;
+      if (newStatus.className !== undefined) dlButtonElm.className = newStatus.className;
+      if (newStatus.onClick !== undefined) {
+        if (lastOnClickValue) dlButtonElm.removeEventListener('click', lastOnClickValue);
+        dlButtonElm.addEventListener('click', newStatus.onClick);
+        lastOnClickValue = newStatus.onClick;
+      }
+    }
+
+    return { downloadElm: containerElm, updateStatus };
+  }
+
   /** Show the settings dialog for API keys and URLs. */
   function showSettingsDialog() {
     const currentConfig = getConfig();
@@ -954,6 +989,31 @@ body {
     parentElement.appendChild(downloadElm);
   }
 
+  /** Inject a card button into a single unprocessed SceneCard. */
+  function processSceneCard(card) {
+    card.dataset.stashseerProcessed = 'true';
+    const imageLink = card.querySelector('.SceneCard-image');
+    if (!imageLink) return;
+    const href = imageLink.getAttribute('href') || '';
+    const stashId = href.split('/scenes/')[1];
+    if (!Validator.isValidStashId(stashId)) return;
+    const footer = card.querySelector('.card-footer');
+    if (!footer) return;
+    const { downloadElm, updateStatus } = createCardButton();
+    footer.appendChild(downloadElm);
+    checkIfAvailable(stashId, updateStatus).catch((err) => {
+      ErrorHandler.logError('Card button availability check', err);
+    });
+  }
+
+  /** Process all unprocessed SceneCard elements on the page. */
+  function processSceneCards() {
+    const cards = document.querySelectorAll('.SceneCard:not([data-stashseer-processed])');
+    for (const card of cards) {
+      processSceneCard(card);
+    }
+  }
+
   async function handleSceneInfoNode(node) {
     if (node.nodeType !== 1) return;
     // The added node may be the .scene-info element itself, or a wrapper that
@@ -989,15 +1049,21 @@ body {
   }
 
   const observer = new MutationObserver(async (mutations) => {
+    let hasNewSceneCards = false;
     for (const mutation of mutations) {
       for (const node of mutation.addedNodes) {
         await handleSceneInfoNode(node);
+        if (node.nodeType === 1 && (node.classList?.contains('SceneCard') || node.querySelector?.('.SceneCard'))) {
+          hasNewSceneCards = true;
+        }
       }
     }
+    if (hasNewSceneCards) processSceneCards();
   });
 
   const observerConfig = { subtree: true, childList: true };
   observer.observe(document.body, observerConfig);
+  processSceneCards();
 
   // Cleanup mechanisms
   const CleanupManager = {
