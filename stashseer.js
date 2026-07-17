@@ -348,6 +348,13 @@ body {
 
   /** Test connection to Whisparr and optionally fetch root folders. */
   async function testWhisparrConnectionAndFolders(config = null) {
+    const status = await fetchWhisparr('/system/status', {
+      retryAttempts: 1,
+      retryOnStatus: [429, 500, 502, 503, 504],
+    }, config);
+    if (!String(status?.version || '').startsWith('3.')) {
+      throw new Error(`Whisparr v${status?.version || '?'} detected - StashSeer only supports Whisparr v3`);
+    }
     // Try fetching root folders; this also validates API key and URL
     const folders = await fetchWhisparr('/rootfolder', {
       retryAttempts: 1,
@@ -688,8 +695,9 @@ body {
       <form id="settingsForm">
         <div style="margin-bottom: 1rem;">
           <label style="display: block; margin-bottom: 0.5rem; font-weight: 500;">Whisparr Base URL:</label>
-          <input type="text" name="whisparrBaseUrl" value="${escapeHtml(currentConfig.whisparrBaseUrl)}" 
+          <input type="text" name="whisparrBaseUrl" value="${escapeHtml(currentConfig.whisparrBaseUrl)}"
                  style="width: 100%; padding: 0.5rem; border: 1px solid #4a5568; border-radius: 0.25rem; background: #1a202c; color: white;">
+          <div style="font-size: 0.75rem; color: #a0aec0; margin-top: 0.25rem;">Only Whisparr v3 is supported.</div>
         </div>
         <div style="margin-bottom: 1rem;">
           <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
