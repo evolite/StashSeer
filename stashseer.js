@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         StashSeer
 // @namespace    http://tampermonkey.net/
-// @version      0.4.0
+// @version      0.4.1
 // @description  Integration between StashDB, Whisparr, and Stash - adds download/monitor/play buttons to StashDB scene pages and scene cards
 // @author       AI Guided
 // @match        https://stashdb.org/
