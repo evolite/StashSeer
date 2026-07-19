@@ -11,17 +11,11 @@ Adds download/monitor/play buttons to StashDB scene pages. Auto-checks if scenes
 ## Usage
 
 Browse StashDB scenes, buttons show:
-- **Play** - Scene exists in local Stash
-- **Not in Stash** - Scene not found in Stash (shown when only Stash is configured)
-- **Download** - Available to download via Whisparr
-- **Monitor** - Enable monitoring (auto-triggers search)
-- **Monitored** - Already being monitored
+- **Play** - Scene exists in local Stash (Opens Stash)
+- **Add Scene** - Adds Scene to Whisparr (auto-triggers search)
+- **Monitored** - Already added by Whisparr, being monitored for a suitable release
 - **Downloading** - Currently in queue
-- **Previously Added** - Scene was added to Whisparr but file was deleted in Stash (aslong as "Unmonitor Deleted Movies" is set) (click to re-monitor)
-- **Not Configured** - Neither service is configured (click to open Settings)
-
-   <img width="761" height="107" alt="image" src="https://github.com/user-attachments/assets/de1f687c-8fd8-470b-8115-2ffd15ab5803" />
-
+- **Previously Added** - Scene is Unmonitored in Whisparr. We assume it was added to Whisparr but file has since been deleted in Stash. (click to re-monitor) (Requires that "Unmonitor Deleted Movies" is set)
 
 ## Requirements
 
