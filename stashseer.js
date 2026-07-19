@@ -222,6 +222,12 @@ body {
   pointer-events: none;
 }
 
+.downloadInWhisparr button.btn-loading.btn-checking {
+  background: rgba(108, 117, 125, 0.15);
+  border-color: rgba(108, 117, 125, 0.3);
+  color: #adb5bd;
+}
+
 .downloadInWhisparr button.btn-loading svg {
   animation: spin 1s linear infinite;
 }
@@ -1488,8 +1494,8 @@ body {
     }
 
     updateStatus({
-      button: `${icons.loading}<span>Checking Whisparr...</span>`,
-      className: 'btn-loading',
+      button: `${icons.loading}`,
+      className: 'btn-loading btn-checking',
       extra: '',
     });
 
