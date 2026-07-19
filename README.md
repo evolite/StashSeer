@@ -20,9 +20,9 @@ Browse StashDB scenes, buttons show:
 ## Requirements
 
 - Tampermonkey browser extension
-- Whisparr v3 (only v3 is supported) — optional
-- Stash — optional
-- At least one of the above must be configured
+- At least one of the following
+  - Whisparr v3
+  - Stash
 
 ## Setup
 
