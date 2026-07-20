@@ -2,9 +2,7 @@
 
 Tampermonkey script for StashDB integration with Whisparr (v3 only) and/or Stash.
 
-## What
-
-Adds buttons to StashDB scene pages to download content with Whisparr. Auto-checks if scenes already exist in local Stash. Works with either service independently — configure just one or both.
+Adds buttons to StashDB to download content with Whisparr. Auto-checks if scenes already exist in local Stash. Works with either service independently — configure just one or both.
 
 ## Usage
 
