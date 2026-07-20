@@ -4,7 +4,7 @@ Tampermonkey script for StashDB integration with Whisparr (v3 only) and/or Stash
 
 ## What
 
-Adds download/monitor/play buttons to StashDB scene pages. Auto-checks if scenes exist in local Stash or are available in Whisparr (v3 only). Works with either service independently — configure just one or both.
+Adds buttons to StashDB scene pages to download content with Whisparr. Auto-checks if scenes already exist in local Stash. Works with either service independently — configure just one or both.
 
 ## Usage
 
@@ -19,8 +19,8 @@ Browse StashDB scenes, buttons show:
 
 - Tampermonkey browser extension
 - At least one of the following
-  - Whisparr v3
-  - Stash
+  - [Whisparr v3](https://github.com/Tom-Estes/Whisparr-v3)
+  - [Stash](https://github.com/stashapp/stash)
 
 ## Setup
 
