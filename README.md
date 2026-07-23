@@ -2,11 +2,7 @@
 
 Tampermonkey script for StashDB integration with Whisparr (v3 only) and/or Stash.
 
-## What
-
-Adds download/monitor/play buttons to StashDB scene pages. Auto-checks if scenes exist in local Stash or are available in Whisparr (v3 only). Works with either service independently — configure just one or both.
-
-<img width="387" height="47" alt="image" src="https://github.com/user-attachments/assets/78c11c47-ca63-4d04-840a-c88a70dc0336" />
+Adds buttons to StashDB to download content with Whisparr. Auto-checks if scenes already exist in local Stash. Works with either service independently — configure just one or both.
 
 ## Usage
 
@@ -21,8 +17,8 @@ Browse StashDB scenes, buttons show:
 
 - Tampermonkey browser extension
 - At least one of the following
-  - Whisparr v3
-  - Stash
+  - [Whisparr v3](https://github.com/Tom-Estes/Whisparr-v3)
+  - [Stash](https://github.com/stashapp/stash)
 
 ## Setup
 
@@ -38,4 +34,3 @@ Browse StashDB scenes, buttons show:
      - CF-Access-Client-Secret
      - Enable Cloudflare for Whisparr and/or Stash as needed
 6. If using Cloudflare Zero Trust, ensure your application settings allow stashdb.org in CORS settings
-
