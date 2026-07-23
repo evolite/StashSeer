@@ -34,8 +34,3 @@ Browse StashDB scenes, buttons show:
      - CF-Access-Client-Secret
      - Enable Cloudflare for Whisparr and/or Stash as needed
 6. If using Cloudflare Zero Trust, ensure your application settings allow stashdb.org in CORS settings
-
-
----
-
-*Code is AI generated*
