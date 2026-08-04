@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         StashSeer
 // @namespace    http://tampermonkey.net/
-// @version      0.4.1
+// @version      0.4.3
 // @description  Integration between StashDB, Whisparr, and Stash - adds download/monitor/play buttons to StashDB scene pages and scene cards
 // @author       AI Guided
 // @match        https://stashdb.org/
@@ -31,6 +31,7 @@ function getConfig() {
     whisparrBaseUrl: GM_getValue('whisparrBaseUrl', 'http://localhost:6969'),
     whisparrApiKey: GM_getValue('whisparrApiKey', ''),
     whisparrRootFolders: whisparrRootFolders, // Array of root folder paths
+    whisparrQualityProfileId: GM_getValue('whisparrQualityProfileId', null),
     localStashRootUrl: GM_getValue('localStashRootUrl', 'http://localhost:9999'),
     stashApiKey: GM_getValue('stashApiKey', ''),
     cfAccessClientId: GM_getValue('cfAccessClientId', ''),
@@ -52,6 +53,7 @@ function setConfig(config) {
     rootFolders = config.whisparrRootFolders ? [config.whisparrRootFolders] : [];
   }
   GM_setValue('whisparrRootFolders', rootFolders);
+  GM_setValue('whisparrQualityProfileId', config.whisparrQualityProfileId ?? null);
   // Keep old key for backward compatibility but prefer new array
   GM_setValue('localStashRootUrl', config.localStashRootUrl);
   GM_setValue('stashApiKey', config.stashApiKey);
@@ -382,7 +384,17 @@ body {
     if (!Array.isArray(folders)) {
       throw new TypeError('Unexpected response for root folders');
     }
-    return folders.map((f) => ({ id: f.id, path: f.path }));
+    const qualityProfiles = await fetchWhisparr('/qualityprofile', {
+      retryAttempts: 1,
+      retryOnStatus: [429, 500, 502, 503, 504],
+    }, config);
+    if (!Array.isArray(qualityProfiles)) {
+      throw new TypeError('Unexpected response for quality profiles');
+    }
+    return {
+      folders: folders.map((f) => ({ id: f.id, path: f.path })),
+      qualityProfiles: qualityProfiles.map((p) => ({ id: p.id, name: p.name })),
+    };
   }
 
   /** Test connection to local Stash using a minimal GraphQL query.
@@ -767,6 +779,11 @@ body {
           <div id="rootFolderCheckboxes" style="max-height: 200px; overflow-y: auto; border: 1px solid #4a5568; border-radius: 0.25rem; padding: 0.5rem; background: #1a202c;"></div>
           <div style="margin-top: 0.5rem; font-size: 0.875rem; color: #cbd5e0;">You can select multiple folders. When adding scenes, you'll be prompted to choose one if multiple are configured.</div>
         </div>
+        <div id="qualityProfileSelectRow" style="display: none; margin-bottom: 1rem;">
+          <label style="display: block; margin-bottom: 0.5rem; font-weight: 500;">Default Quality Profile:</label>
+          <select name="whisparrQualityProfileId" id="qualityProfileSelect"
+                  style="width: 100%; padding: 0.5rem; border: 1px solid #4a5568; border-radius: 0.25rem; background: #1a202c; color: white;"></select>
+        </div>
         <div id="validationError" style="display:none; color: #feb2b2; font-size: 0.875rem; margin-bottom: 0.5rem;"></div>
         <div style="display: flex; gap: 1rem; justify-content: flex-end;">
           <button type="button" id="cancelBtn" style="padding: 0.5rem 1rem; border: 1px solid #4a5568; border-radius: 0.25rem; background: #4a5568; color: white; cursor: pointer;">Cancel</button>
@@ -789,6 +806,8 @@ body {
     const validationError = content.querySelector('#validationError');
     const rootFolderSelectRow = content.querySelector('#rootFolderSelectRow');
     const rootFolderCheckboxes = content.querySelector('#rootFolderCheckboxes');
+    const qualityProfileSelectRow = content.querySelector('#qualityProfileSelectRow');
+    const qualityProfileSelect = content.querySelector('#qualityProfileSelect');
     const showValidationError = (msg) => {
       validationError.textContent = msg;
       validationError.style.display = msg ? 'block' : 'none';
@@ -850,8 +869,8 @@ body {
           whisparrFilled
             ? (async () => {
                 try {
-                  const folders = await testWhisparrConnectionAndFolders(testConfig);
-                  return { ok: true, folders };
+                  const { folders, qualityProfiles } = await testWhisparrConnectionAndFolders(testConfig);
+                  return { ok: true, folders, qualityProfiles };
                 } catch (e) {
                   return { ok: false, error: e };
                 }
@@ -872,6 +891,7 @@ body {
         if (!whisparrFilled) {
           addLine(true, 'Whisparr', 'Skipped (not configured)');
           rootFolderSelectRow.style.display = 'none';
+          qualityProfileSelectRow.style.display = 'none';
         } else if (whisparrRes.ok) {
           addLine(true, 'Whisparr', 'Connected');
           // Populate folders as checkboxes
@@ -896,9 +916,24 @@ body {
             rootFolderCheckboxes.appendChild(label);
           }
           rootFolderSelectRow.style.display = whisparrRes.folders.length ? 'block' : 'none';
+
+          // Populate quality profiles as a select
+          qualityProfileSelect.innerHTML = '';
+          const currentProfileId = currentConfig.whisparrQualityProfileId;
+          for (const p of whisparrRes.qualityProfiles) {
+            const option = document.createElement('option');
+            option.value = String(p.id);
+            option.textContent = p.name;
+            if (currentProfileId != null && String(currentProfileId) === String(p.id)) {
+              option.selected = true;
+            }
+            qualityProfileSelect.appendChild(option);
+          }
+          qualityProfileSelectRow.style.display = whisparrRes.qualityProfiles.length ? 'block' : 'none';
         } else {
           addLine(false, 'Whisparr', formatUserError(whisparrRes.error));
           rootFolderSelectRow.style.display = 'none';
+          qualityProfileSelectRow.style.display = 'none';
         }
 
         if (!stashFilled) {
@@ -938,12 +973,14 @@ body {
       const formData = new FormData(form);
       const selectedFolders = Array.from(rootFolderCheckboxes.querySelectorAll('input[type="checkbox"]:checked')).map(cb => cb.value);
 
+      const selectedQualityProfileId = formData.get('whisparrQualityProfileId');
       const newConfig = {
         whisparrBaseUrl: formData.get('whisparrBaseUrl'),
         whisparrApiKey: formData.get('whisparrApiKey'),
         localStashRootUrl: formData.get('localStashRootUrl'),
         stashApiKey: formData.get('stashApiKey'),
         whisparrRootFolders: selectedFolders,
+        whisparrQualityProfileId: selectedQualityProfileId ? Number(selectedQualityProfileId) : currentConfig.whisparrQualityProfileId,
         cfAccessClientId: formData.get('cfAccessClientId'),
         cfAccessClientSecret: formData.get('cfAccessClientSecret'),
         whisparrNeedsCloudflare: formData.get('whisparrNeedsCloudflare') === 'on',
@@ -1605,6 +1642,7 @@ body {
         throw new Error('Root folder selection cancelled or unavailable');
       }
 
+      const cfg = getConfig();
       const newScene = await fetchWhisparr('/movie', {
         body: {
           addOptions: {
@@ -1613,7 +1651,7 @@ body {
           },
           foreignId: stashId,
           monitored: true,
-          qualityProfileId: DEFAULT_QUALITY_PROFILE_ID,
+          qualityProfileId: cfg.whisparrQualityProfileId ?? DEFAULT_QUALITY_PROFILE_ID,
           rootFolderPath: rootFolderPath,
           stashId,
           tags: [],
