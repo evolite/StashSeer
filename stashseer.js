@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         StashSeer
 // @namespace    http://tampermonkey.net/
-// @version      0.5.1
+// @version      0.6.0
 // @description  Integration between StashDB, Whisparr, and Stash - adds download/monitor/play buttons to StashDB scene pages and scene cards
 // @author       AI Guided
 // @match        https://stashdb.org/
@@ -64,11 +64,11 @@ function setConfig(config) {
 }
 
 // Constants
-const POLLING_INTERVAL_MS = 50;
 const SEARCH_TRIGGER_DELAY_MS = 500;
 const DEFAULT_QUALITY_PROFILE_ID = 1;
 const MAX_ELEMENT_WAIT_MS = 10000; // 10 seconds max wait for DOM elements
 const QUEUE_POLL_INTERVAL_MS = 3000; // Poll Whisparr queue
+const QUEUE_CACHE_TTL_MS = 2000; // Dedupe concurrent /queue/details fetches within a poll tick
 const WHISPARR_LOOKUP_FOUND_TTL_MS = 45000; // Cache a found Whisparr scene this long
 const WHISPARR_LOOKUP_MISS_TTL_MS = 300000; // Cache "not in Whisparr" this long
 const STASH_LOOKUP_FOUND_TTL_MS = 300000; // Cache a confirmed Stash import this long
@@ -104,6 +104,12 @@ function isWhisparrConfigured(cfg) {
 
 function isStashConfigured(cfg) {
   return !!(cfg?.localStashRootUrl && cfg?.stashApiKey);
+}
+
+/** Normalize a Whisparr /queue/details response (array or {records}) to an array. */
+function normalizeQueueItems(queueRaw) {
+  if (Array.isArray(queueRaw)) return queueRaw;
+  return Array.isArray(queueRaw?.records) ? queueRaw.records : [];
 }
 
 (async function () {
@@ -1032,22 +1038,35 @@ body {
     });
   }
 
+  /** Resolve once `selector` matches inside `root`, without polling: checks
+   * immediately, then watches DOM mutations event-driven until found or
+   * `timeoutMs` elapses. */
+  function waitForElement(selector, root, timeoutMs) {
+    return new Promise((resolve, reject) => {
+      const existing = root.querySelector(selector);
+      if (existing) {
+        resolve(existing);
+        return;
+      }
+      const mutationObserver = new MutationObserver(() => {
+        const el = root.querySelector(selector);
+        if (el) {
+          mutationObserver.disconnect();
+          clearTimeout(timer);
+          resolve(el);
+        }
+      });
+      mutationObserver.observe(root, { childList: true, subtree: true });
+      const timer = setTimeout(() => {
+        mutationObserver.disconnect();
+        reject(new Error(`Timeout waiting for element (${selector})`));
+      }, timeoutMs);
+    });
+  }
+
   /** Add the download button into the scene page tabs. */
   async function addButtonToScenePage(downloadElm) {
-    const startTime = Date.now();
-    let parentElement;
-
-    while (!parentElement && (Date.now() - startTime) < MAX_ELEMENT_WAIT_MS) {
-      parentElement = document.querySelector('.NarrowPage > .nav-tabs');
-      if (!parentElement) {
-        await new Promise((resolve) => setTimeout(resolve, POLLING_INTERVAL_MS));
-      }
-    }
-
-    if (!parentElement) {
-      throw new Error('Timeout waiting for parent element (.NarrowPage > .nav-tabs)');
-    }
-
+    const parentElement = await waitForElement('.NarrowPage > .nav-tabs', document.body, MAX_ELEMENT_WAIT_MS);
     parentElement.appendChild(downloadElm);
   }
 
@@ -1196,13 +1215,8 @@ body {
         return;
       }
 
-        const queue = await fetchWhisparr('/queue/details?all=true');
-        let items;
-        if (Array.isArray(queue)) {
-          items = queue;
-        } else {
-          items = Array.isArray(queue?.records) ? queue.records : [];
-        }
+        const queue = await AvailabilityCache.getQueue(() => fetchWhisparr('/queue/details?all=true'));
+        const items = normalizeQueueItems(queue);
         const item = items.find((q) => q.movieId === movieId);
       
         if (!item) {
@@ -1260,37 +1274,19 @@ body {
      */
     async handleQueueCompletion(movieId, updateStatus) {
       try {
-            const movies = await fetchWhisparr('/movie');
-            const movie = movies.find((m) => m.id === movieId);
-        
-            if (movie?.hasFile) {
-              const localStashSceneId = await getLocalStashSceneId(movie);
-              if (localStashSceneId) {
-                const config = getConfig();
-                const stashUrl = `${config.localStashRootUrl}/scenes/${localStashSceneId}`;
-                updateStatus({
-                  button: `${icons.play}<span>Play</span>`,
-                  className: 'btn-play',
-                  extra: '',
-                  onClick: () => openInNewTab(stashUrl),
-                });
-            return;
-          }
-        }
-        
-              updateStatus({
-                button: `${icons.monitor}<span>Monitored</span>`,
-                className: 'btn-monitor btn-monitored',
-                extra: '',
-              });
+        const movies = await fetchWhisparr('/movie');
+        const movie = movies.find((m) => m.id === movieId);
+        const state = movie?.hasFile ? await classifyHasFile(movie) : { kind: 'monitored', scene: movie };
+        renderButtonState(state, updateStatus);
       } catch (error) {
         ErrorHandler.logError('Queue completion handling', error);
-            updateStatus({
-              button: `${icons.monitor}<span>Monitored</span>`,
-              className: 'btn-monitor btn-monitored',
-              extra: '',
-            });
-          }
+        // No reliable scene object here - render a plain Monitored status with no toggle action.
+        updateStatus({
+          button: `${icons.monitor}<span>Monitored</span>`,
+          className: 'btn-monitor btn-monitored',
+          extra: '',
+        });
+      }
     },
 
     /**
@@ -1332,6 +1328,24 @@ body {
   const AvailabilityCache = {
     whisparrLookup: new Map(), // stashId -> { promise, expiresAt }
     stashLookup: new Map(), // stashId -> { promise, expiresAt }
+    queueSnapshot: null, // { promise, expiresAt } - one shared /queue/details fetch per short window
+
+    /** Dedupe concurrent /queue/details fetches (many cards can each want the
+     * current queue at once) behind a short TTL. Shorter than
+     * QUEUE_POLL_INTERVAL_MS so active polling loops still see fresh data
+     * every tick. */
+    getQueue(fetcher) {
+      const now = Date.now();
+      if (this.queueSnapshot && now < this.queueSnapshot.expiresAt) {
+        return this.queueSnapshot.promise;
+      }
+      const promise = fetcher().catch((error) => {
+        this.queueSnapshot = null;
+        throw error;
+      });
+      this.queueSnapshot = { promise, expiresAt: now + QUEUE_CACHE_TTL_MS };
+      return promise;
+    },
 
     _cached(map, key, fetcher, ttlFor) {
       const entry = map.get(key);
@@ -1387,256 +1401,212 @@ body {
     }
   }
 
-  /** Handle end-to-end download flow based on Whisparr state. */
-  async function handleDownloadFlow(whisparrScene, updateStatus) {
-    if (!whisparrScene) {
-      return;
-    }
-
-    if (whisparrScene.hasFile) {
-      await handleSceneWithFile(whisparrScene, updateStatus);
-      return;
-    }
-
-    if (whisparrScene.queueStatus) {
-      await handleSceneInQueue(whisparrScene, updateStatus);
-      return;
-    }
-
-    await handleMonitoredScene(whisparrScene, updateStatus);
+  /** Given a Whisparr scene already fetched (with `.queueStatus` attached by
+   * fetchSceneWithQueueStatus when relevant), decide which UI state to show.
+   * Shared by the scene-page button and the card badge so the availability
+   * logic exists in exactly one place. */
+  async function classifyWhisparrScene(scene, stashId) {
+    if (!scene) return { kind: 'add-scene', stashId };
+    if (scene.hasFile) return classifyHasFile(scene);
+    if (scene.queueStatus) return { kind: 'downloading', scene };
+    if (!scene.monitored) return { kind: 'previously-added', scene };
+    return { kind: 'monitored', scene };
   }
 
-  /** Handle a scene that already has a file. */
-  async function handleSceneWithFile(whisparrScene, updateStatus) {
-    try {
-      const localStashSceneId = await getLocalStashSceneId(whisparrScene);
-      if (!localStashSceneId) {
-        updateStatus({
-          button: `${icons.monitor}<span>Monitored</span>`,
-          className: 'btn-monitor btn-monitored',
-          extra: '',
-        });
-        return;
-      }
-      const config = getConfig();
-      const stashUrl = `${config.localStashRootUrl}/scenes/${localStashSceneId}`;
-      updateStatus({
-        button: `${icons.play}<span>Play</span>`,
-        className: 'btn-play',
-        extra: '',
-        onClick: () => {
-          openInNewTab(stashUrl);
-        },
-      });
-    } catch (error) {
-      ErrorHandler.handleApiError('getting Stash scene ID', error, updateStatus);
-    }
-  }
-
-  /** Handle a scene that is currently in the queue. */
-  async function handleSceneInQueue(whisparrScene, updateStatus) {
-    updateStatus({
-      button: `${icons.loading}<span>Downloading</span>`,
-      className: 'btn-loading',
-      extra: '',
+  /** Resolve a scene with hasFile=true to either a Stash play link or a
+   * plain "Monitored" state (downloaded but not yet imported into Stash). */
+  async function classifyHasFile(scene) {
+    const localStashSceneId = await getLocalStashSceneId(scene).catch((error) => {
+      ErrorHandler.logError('Getting local Stash scene ID', error);
+      return undefined;
     });
-    if (whisparrScene.id) {
-      startQueueProgressPolling(whisparrScene.id, updateStatus);
-    }
+    return localStashSceneId
+      ? { kind: 'stash-play', stashUrl: `${getConfig().localStashRootUrl}/scenes/${localStashSceneId}` }
+      : { kind: 'monitored', scene };
   }
 
-  /** Handle a monitored scene and check if it is in queue. */
-  async function handleMonitoredScene(whisparrScene, updateStatus) {
-    try {
-      const queueRaw = await fetchWhisparr('/queue/details?all=true');
-      let queue;
-      if (Array.isArray(queueRaw)) {
-        queue = queueRaw;
-      } else {
-        queue = Array.isArray(queueRaw?.records) ? queueRaw.records : [];
-      }
-      const qItem = queue.find((q) => q.movieId === whisparrScene.id);
-      if (qItem) {
-        await handleSceneInQueue(whisparrScene, updateStatus);
-        return;
-      }
-    } catch (error) {
-      ErrorHandler.logError('Queue check for monitored scene', error);
-    }
-    
-    updateStatusToMonitored(whisparrScene, updateStatus);
-  }
-
-    /** Update button to show scene is monitored. */
-  function updateStatusToMonitored(whisparrScene, updateStatus) {
-      updateStatus({
-        button: `${icons.monitor}<span>Monitored</span>`,
-        className: 'btn-monitor btn-monitored',
-        extra: '',
-        onClick: async () => {
-          if (!whisparrScene?.id) {
-          ErrorHandler.logError('Monitoring toggle', new Error('Scene not found'));
-            return;
-          }
-
-          try {
-            whisparrScene = await monitorScene(false, whisparrScene);
-          updateStatusToUnmonitored(whisparrScene, updateStatus);
-          } catch (error) {
-          ErrorHandler.handleApiError('disabling monitoring', error, updateStatus);
-          }
-        },
-      });
-    }
-
-    /** Update button to show scene is unmonitored. */
-  function updateStatusToUnmonitored(whisparrScene, updateStatus) {
-      updateStatus({
-        button: `${icons.download}<span>Add Scene</span>`,
-        className: 'btn-monitor',
-        extra: '',
-        onClick: async () => {
-          if (!whisparrScene?.id) {
-            // Scene doesn't exist yet, add it as monitored
-            try {
-            whisparrScene = await ensureSceneAddedAsMonitored(whisparrScene.stashId);
-            updateStatusToMonitored(whisparrScene, updateStatus);
-              return;
-            } catch (error) {
-            ErrorHandler.handleApiError('adding scene as monitored', error, updateStatus);
-              return;
-            }
-          }
-
-          // Scene exists, enable monitoring
-          try {
-            whisparrScene = await monitorScene(true, whisparrScene);
-          updateStatusToMonitored(whisparrScene, updateStatus);
-          } catch (error) {
-          ErrorHandler.handleApiError('enabling monitoring', error, updateStatus);
-          }
-        },
-      });
-    }
-
-  /** Check availability in Stash first, then Whisparr. */
-  async function checkIfAvailable(stashId, updateStatus) {
+  /** Full availability check: Stash first, then Whisparr. Returns the state
+   * to render; throws only for Whisparr-side failures (Stash lookup failures
+   * are swallowed by checkStashAvailability). `hooks` let callers show
+   * interim "checking..." UI without duplicating this decision tree. */
+  async function determineAvailabilityState(stashId, hooks = {}) {
     const cfg = getConfig();
     const stashEnabled = isStashConfigured(cfg);
     const whisparrEnabled = isWhisparrConfigured(cfg);
 
     if (!stashEnabled && !whisparrEnabled) {
-      updateStatus({
-        button: `${icons.settings}<span>Not Configured</span>`,
-        className: 'btn-settings',
-        extra: 'Open Settings to configure Whisparr or Stash',
-        onClick: () => showSettingsDialog(),
-      });
-      return;
+      return { kind: 'not-configured' };
     }
 
-    // Check Stash first (only if configured)
     if (stashEnabled) {
-      updateStatus({
-        button: `${icons.loading}<span>Checking Stash...</span>`,
-        className: 'btn-loading',
-        extra: '',
-      });
-
+      hooks.onStashChecking?.();
       const localStashSceneId = await checkStashAvailability(stashId);
       if (localStashSceneId) {
-        const stashUrl = `${cfg.localStashRootUrl}/scenes/${localStashSceneId}`;
-        updateStatus({
-          button: `${icons.play}<span>Play</span>`,
-          className: 'btn-play',
-          extra: '',
-          onClick: () => {
-            openInNewTab(stashUrl);
-          },
-        });
-        return;
+        return { kind: 'stash-play', stashUrl: `${cfg.localStashRootUrl}/scenes/${localStashSceneId}` };
       }
     }
 
-    // If not found in Stash (or Stash not configured), check Whisparr
     if (!whisparrEnabled) {
-      // Only Stash was configured and scene wasn't found there
-      updateStatus({
-        button: `${icons.monitor}<span>Not in Stash</span>`,
-        className: 'btn-monitor',
-        extra: '',
-      });
-      return;
+      return { kind: 'not-in-stash' };
     }
 
-    updateStatus({
-      button: `${icons.loading}`,
-      className: 'btn-loading btn-checking',
-      extra: '',
-    });
+    hooks.onWhisparrChecking?.();
+    const scene = await checkWhisparrStatus(stashId);
+    return classifyWhisparrScene(scene, stashId);
+  }
 
-    try {
-      const existingScene = await checkWhisparrStatus(stashId);
+  /** Add a not-yet-tracked scene to Whisparr as monitored, then classify the result. */
+  async function addSceneAction(stashId) {
+    const scene = await ensureSceneAddedAsMonitored(stashId);
+    return classifyWhisparrScene(scene, stashId);
+  }
 
-      // Handle previously added but unmonitored scenes
-      if (existingScene && !existingScene.monitored && !existingScene.hasFile && !existingScene.queueStatus) {
+  /** Enable monitoring on an existing Whisparr scene, then classify the result. */
+  async function enableMonitoringAction(scene) {
+    const updated = await monitorScene(true, scene);
+    return classifyWhisparrScene(updated, updated?.stashId ?? scene.stashId);
+  }
+
+  /** Disable monitoring on an existing Whisparr scene. Goes straight to the
+   * "Add Scene" state (not "Previously Added") since the user just triggered
+   * this themselves, mirroring the pre-refactor UX. */
+  async function disableMonitoringAction(scene) {
+    const updated = await monitorScene(false, scene);
+    return { kind: 'unmonitored-existing', scene: updated };
+  }
+
+  /** Render a UI state onto the scene-page button. */
+  function renderButtonState(state, updateStatus) {
+    switch (state.kind) {
+      case 'not-configured':
+        updateStatus({ button: `${icons.settings}<span>Not Configured</span>`, className: 'btn-settings', extra: 'Open Settings to configure Whisparr or Stash', onClick: () => showSettingsDialog() });
+        return;
+      case 'stash-play':
+        updateStatus({ button: `${icons.play}<span>Play</span>`, className: 'btn-play', extra: '', onClick: () => openInNewTab(state.stashUrl) });
+        return;
+      case 'not-in-stash':
+        updateStatus({ button: `${icons.monitor}<span>Not in Stash</span>`, className: 'btn-monitor', extra: '' });
+        return;
+      case 'downloading':
+        updateStatus({ button: `${icons.loading}<span>Downloading</span>`, className: 'btn-loading', extra: '' });
+        if (state.scene.id) startQueueProgressPolling(state.scene.id, updateStatus);
+        return;
+      case 'previously-added':
         updateStatus({
           button: `${icons.deleted}<span>Previously Added</span>`,
           className: 'btn-monitor btn-previously-added',
-          onClick: async () => {
-            updateStatus({
-              button: `${icons.loading}<span>Enabling monitoring...</span>`,
-              className: 'btn-loading',
-              extra: '',
-            });
-            try {
-              await monitorScene(true, existingScene);
-              updateStatus({
-                button: `${icons.monitor}<span>Monitored</span>`,
-                className: 'btn-monitor btn-monitored',
-                extra: '',
-              });
-            } catch (error) {
-              ErrorHandler.handleApiError('enabling monitoring', error, updateStatus);
-            }
-          },
+          onClick: () => runButtonAction(updateStatus, 'Enabling monitoring...', () => enableMonitoringAction(state.scene), 'enabling monitoring'),
         });
         return;
-      }
-
-      // Handle scenes that don't exist in Whisparr yet
-      if (!existingScene) {
+      case 'add-scene':
         updateStatus({
           button: `${icons.download}<span>Add Scene</span>`,
           className: 'btn-monitor',
           extra: '',
-          onClick: async () => {
-            updateStatus({
-              button: `${icons.loading}<span>Adding to Whisparr...</span>`,
-              className: 'btn-loading',
-              extra: '',
-            });
-            try {
-              const whisparrScene = await ensureSceneAddedAsMonitored(stashId);
-
-              if (whisparrScene.hasFile) {
-                await handleSceneWithFile(whisparrScene, updateStatus);
-              } else {
-                updateStatusToMonitored(whisparrScene, updateStatus);
-              }
-            } catch (error) {
-              ErrorHandler.handleApiError('adding scene to Whisparr', error, updateStatus);
-            }
-          },
+          onClick: () => runButtonAction(updateStatus, 'Adding to Whisparr...', () => addSceneAction(state.stashId), 'adding scene to Whisparr'),
         });
         return;
-      }
+      case 'unmonitored-existing':
+        updateStatus({
+          button: `${icons.download}<span>Add Scene</span>`,
+          className: 'btn-monitor',
+          extra: '',
+          onClick: () => runButtonAction(updateStatus, null, () => enableMonitoringAction(state.scene), 'enabling monitoring'),
+        });
+        return;
+      case 'monitored':
+        updateStatus({
+          button: `${icons.monitor}<span>Monitored</span>`,
+          className: 'btn-monitor btn-monitored',
+          extra: '',
+          onClick: state.scene?.id
+            ? () => runButtonAction(updateStatus, null, () => disableMonitoringAction(state.scene), 'disabling monitoring')
+            : undefined,
+        });
+        return;
+    }
+  }
 
-      // Handle existing scenes in Whisparr
-      await handleDownloadFlow(existingScene, updateStatus);
+  /** Run an availability-changing action, showing an optional loading state
+   * first and re-rendering the button from the resulting state. */
+  async function runButtonAction(updateStatus, loadingLabel, action, errorContext) {
+    if (loadingLabel) {
+      updateStatus({ button: `${icons.loading}<span>${loadingLabel}</span>`, className: 'btn-loading', extra: '' });
+    }
+    try {
+      const nextState = await action();
+      renderButtonState(nextState, updateStatus);
+    } catch (error) {
+      ErrorHandler.handleApiError(errorContext, error, updateStatus);
+    }
+  }
 
+  /** Check availability in Stash first, then Whisparr, and render onto the scene-page button. */
+  async function checkIfAvailable(stashId, updateStatus) {
+    try {
+      const state = await determineAvailabilityState(stashId, {
+        onStashChecking: () => updateStatus({ button: `${icons.loading}<span>Checking Stash...</span>`, className: 'btn-loading', extra: '' }),
+        onWhisparrChecking: () => updateStatus({ button: `${icons.loading}`, className: 'btn-loading btn-checking', extra: '' }),
+      });
+      renderButtonState(state, updateStatus);
     } catch (error) {
       ErrorHandler.handleApiError('checking scene in Whisparr', error, updateStatus);
+    }
+  }
+
+  /** Render a UI state onto a SceneCard's corner badge. */
+  function renderBadgeState(stashId, state, updateStatus) {
+    switch (state.kind) {
+      case 'not-configured':
+        updateStatus({ button: icons.settings, title: 'StashSeer: open Settings to configure Whisparr or Stash', stateClass: '', onClick: () => showSettingsDialog() });
+        return;
+      case 'stash-play':
+        updateStatus({ button: icons.play, title: 'StashSeer: play in Stash', stateClass: 'stashseer-badge-ok', onClick: () => openInNewTab(state.stashUrl) });
+        return;
+      case 'not-in-stash':
+        updateStatus({ button: icons.monitor, title: 'StashSeer: not in Stash', stateClass: '', onClick: null });
+        return;
+      case 'downloading':
+        pollAvailabilityBadgeQueue(stashId, state.scene.id, updateStatus);
+        return;
+      case 'previously-added':
+        updateStatus({
+          button: icons.deleted,
+          title: 'StashSeer: previously added - click to re-enable monitoring',
+          stateClass: '',
+          onClick: () => runBadgeAction(stashId, updateStatus, 'StashSeer: enabling monitoring...', () => enableMonitoringAction(state.scene)),
+        });
+        return;
+      case 'add-scene':
+        updateStatus({
+          button: icons.download,
+          title: 'StashSeer: add to Whisparr',
+          stateClass: '',
+          onClick: () => runBadgeAction(stashId, updateStatus, 'StashSeer: adding to Whisparr...', () => addSceneAction(state.stashId)),
+        });
+        return;
+      case 'unmonitored-existing':
+        updateStatus({
+          button: icons.download,
+          title: 'StashSeer: add to Whisparr',
+          stateClass: '',
+          onClick: () => runBadgeAction(stashId, updateStatus, 'StashSeer: enabling monitoring...', () => enableMonitoringAction(state.scene)),
+        });
+        return;
+      case 'monitored':
+        updateStatus({ button: icons.monitor, title: 'StashSeer: monitored in Whisparr', stateClass: 'stashseer-badge-ok', onClick: null });
+        return;
+    }
+  }
+
+  /** Run an availability-changing action on a card badge and re-render from the result. */
+  async function runBadgeAction(stashId, updateStatus, loadingTitle, action) {
+    updateStatus({ button: icons.loading, title: loadingTitle, onClick: null });
+    try {
+      const nextState = await action();
+      renderBadgeState(stashId, nextState, updateStatus);
+    } catch (error) {
+      updateStatus({ button: icons.error, title: `StashSeer: ${formatUserError(error)}`, stateClass: 'stashseer-badge-error', onClick: null });
     }
   }
 
@@ -1644,98 +1614,16 @@ body {
    * checkIfAvailable, rendered as icon + hover title on the card's corner
    * badge instead of button text/color. */
   async function checkAvailabilityBadge(stashId, updateStatus) {
-    const cfg = getConfig();
-    const stashEnabled = isStashConfigured(cfg);
-    const whisparrEnabled = isWhisparrConfigured(cfg);
-
-    if (!stashEnabled && !whisparrEnabled) {
-      updateStatus({ button: icons.settings, title: 'StashSeer: open Settings to configure Whisparr or Stash', stateClass: '', onClick: () => showSettingsDialog() });
-      return;
-    }
-
-    if (stashEnabled) {
-      updateStatus({ button: icons.loading, title: 'StashSeer: checking Stash...', stateClass: '', onClick: null });
-      const localStashSceneId = await checkStashAvailability(stashId);
-      if (localStashSceneId) {
-        const stashUrl = `${cfg.localStashRootUrl}/scenes/${localStashSceneId}`;
-        updateStatus({ button: icons.play, title: 'StashSeer: play in Stash', stateClass: 'stashseer-badge-ok', onClick: () => openInNewTab(stashUrl) });
-        return;
-      }
-    }
-
-    if (!whisparrEnabled) {
-      updateStatus({ button: icons.monitor, title: 'StashSeer: not in Stash', stateClass: '', onClick: null });
-      return;
-    }
-
-    updateStatus({ button: icons.loading, title: 'StashSeer: checking Whisparr...', stateClass: '', onClick: null });
-
     try {
-      const scene = await checkWhisparrStatus(stashId);
-      await renderAvailabilityBadge(stashId, scene, updateStatus);
+      const state = await determineAvailabilityState(stashId, {
+        onStashChecking: () => updateStatus({ button: icons.loading, title: 'StashSeer: checking Stash...', stateClass: '', onClick: null }),
+        onWhisparrChecking: () => updateStatus({ button: icons.loading, title: 'StashSeer: checking Whisparr...', stateClass: '', onClick: null }),
+      });
+      renderBadgeState(stashId, state, updateStatus);
     } catch (error) {
       ErrorHandler.logError('Card badge availability check', error);
       updateStatus({ button: icons.error, title: `StashSeer: ${formatUserError(error)}`, stateClass: 'stashseer-badge-error', onClick: null });
     }
-  }
-
-  async function renderAvailabilityBadge(stashId, scene, updateStatus) {
-    if (scene?.hasFile) {
-      const localStashSceneId = await getLocalStashSceneId(scene).catch((error) => {
-        ErrorHandler.logError('Card badge Stash lookup', error);
-        return undefined;
-      });
-      if (localStashSceneId) {
-        const stashUrl = `${getConfig().localStashRootUrl}/scenes/${localStashSceneId}`;
-        updateStatus({ button: icons.play, title: 'StashSeer: play in Stash', stateClass: 'stashseer-badge-ok', onClick: () => openInNewTab(stashUrl) });
-      } else {
-        updateStatus({ button: icons.monitor, title: 'StashSeer: downloaded (in Whisparr)', stateClass: 'stashseer-badge-ok', onClick: null });
-      }
-      return;
-    }
-
-    if (scene?.queueStatus) {
-      pollAvailabilityBadgeQueue(stashId, scene.id, updateStatus);
-      return;
-    }
-
-    if (scene && !scene.monitored) {
-      updateStatus({
-        button: icons.deleted,
-        title: 'StashSeer: previously added - click to re-enable monitoring',
-        stateClass: '',
-        onClick: async () => {
-          updateStatus({ button: icons.loading, title: 'StashSeer: enabling monitoring...', onClick: null });
-          try {
-            const updated = await monitorScene(true, scene);
-            await renderAvailabilityBadge(stashId, updated, updateStatus);
-          } catch (error) {
-            updateStatus({ button: icons.error, title: `StashSeer: ${formatUserError(error)}`, stateClass: 'stashseer-badge-error', onClick: null });
-          }
-        },
-      });
-      return;
-    }
-
-    if (scene?.monitored) {
-      updateStatus({ button: icons.monitor, title: 'StashSeer: monitored in Whisparr', stateClass: 'stashseer-badge-ok', onClick: null });
-      return;
-    }
-
-    updateStatus({
-      button: icons.download,
-      title: 'StashSeer: add to Whisparr',
-      stateClass: '',
-      onClick: async () => {
-        updateStatus({ button: icons.loading, title: 'StashSeer: adding to Whisparr...', onClick: null });
-        try {
-          const added = await ensureSceneAddedAsMonitored(stashId);
-          await renderAvailabilityBadge(stashId, added, updateStatus);
-        } catch (error) {
-          updateStatus({ button: icons.error, title: `StashSeer: ${formatUserError(error)}`, stateClass: 'stashseer-badge-error', onClick: null });
-        }
-      },
-    });
   }
 
   /** Lightweight queue-progress poll for a card badge - simpler than
@@ -1747,14 +1635,15 @@ body {
     updateStatus({ button: icons.loading, title: 'StashSeer: downloading...', onClick: null });
     const intervalId = setInterval(async () => {
       try {
-        const queueRaw = await fetchWhisparr('/queue/details?all=true');
-        const queue = Array.isArray(queueRaw) ? queueRaw : (Array.isArray(queueRaw?.records) ? queueRaw.records : []);
+        const queueRaw = await AvailabilityCache.getQueue(() => fetchWhisparr('/queue/details?all=true'));
+        const queue = normalizeQueueItems(queueRaw);
         const item = queue.find((q) => q.movieId === movieId);
         if (!item) {
           clearInterval(intervalId);
           AvailabilityCache.invalidateWhisparrScene(stashId);
           const scene = await checkWhisparrStatus(stashId);
-          await renderAvailabilityBadge(stashId, scene, updateStatus);
+          const state = await classifyWhisparrScene(scene, stashId);
+          renderBadgeState(stashId, state, updateStatus);
           return;
         }
         const progress = QueuePollingManager.calculateProgress(item);
@@ -1775,19 +1664,16 @@ body {
       ErrorHandler.logError('Invalid scenes response', new Error('Expected array'));
       return null;
     }
-    
+
     const scene = scenes.find((s) => s.stashId === stashId);
-    
+
     if (scene && !scene.hasFile) {
-      const queue = await fetchWhisparr('/queue/details?all=true');
-      
-      if (Array.isArray(queue)) {
-        scene.queueStatus = queue.find((queueItem) => 
-          Validator.isValidQueueItem(queueItem) && queueItem.movieId === scene.id
-        );
-      }
+      const queueRaw = await AvailabilityCache.getQueue(() => fetchWhisparr('/queue/details?all=true'));
+      scene.queueStatus = normalizeQueueItems(queueRaw).find((queueItem) =>
+        Validator.isValidQueueItem(queueItem) && queueItem.movieId === scene.id
+      );
     }
-    
+
     return scene || null;
   }
 
