@@ -440,6 +440,39 @@ body {
     }
   }
 
+  /** Run the Whisparr connection test if credentials were filled in, never throwing. */
+  async function testWhisparrIfFilled(testConfig, whisparrFilled) {
+    if (!whisparrFilled) return { ok: true, skipped: true };
+    try {
+      const { folders, qualityProfiles } = await testWhisparrConnectionAndFolders(testConfig);
+      return { ok: true, folders, qualityProfiles };
+    } catch (e) {
+      return { ok: false, error: e };
+    }
+  }
+
+  /** Run the Stash connection test if credentials were filled in, never throwing. */
+  async function testStashIfFilled(testConfig, stashFilled) {
+    if (!stashFilled) return { ok: true, skipped: true };
+    try {
+      await testStashConnection(testConfig);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e };
+    }
+  }
+
+  /** Render the Stash line of the settings dialog's connection test results. */
+  function renderStashTestResult(stashFilled, stashRes, addLine) {
+    if (!stashFilled) {
+      addLine(true, 'Stash', 'Skipped (not configured)');
+    } else if (stashRes.ok) {
+      addLine(true, 'Stash', 'Connected');
+    } else {
+      addLine(false, 'Stash', formatUserError(stashRes.error));
+    }
+  }
+
   /**
    * Shows a dialog to select a root folder when multiple are configured
    * @param {Array<string>} folders - Array of root folder paths
@@ -848,26 +881,6 @@ body {
       };
     }
 
-    async function testWhisparrIfFilled(testConfig, whisparrFilled) {
-      if (!whisparrFilled) return { ok: true, skipped: true };
-      try {
-        const { folders, qualityProfiles } = await testWhisparrConnectionAndFolders(testConfig);
-        return { ok: true, folders, qualityProfiles };
-      } catch (e) {
-        return { ok: false, error: e };
-      }
-    }
-
-    async function testStashIfFilled(testConfig, stashFilled) {
-      if (!stashFilled) return { ok: true, skipped: true };
-      try {
-        await testStashConnection(testConfig);
-        return { ok: true };
-      } catch (e) {
-        return { ok: false, error: e };
-      }
-    }
-
     function populateWhisparrFolders(folders, currentSelected) {
       rootFolderCheckboxes.innerHTML = '';
       for (const f of folders) {
@@ -921,16 +934,6 @@ body {
       addLine(true, 'Whisparr', 'Connected');
       populateWhisparrFolders(whisparrRes.folders, currentConfig.whisparrRootFolders || []);
       populateWhisparrQualityProfiles(whisparrRes.qualityProfiles, currentConfig.whisparrQualityProfileId);
-    }
-
-    function renderStashTestResult(stashFilled, stashRes, addLine) {
-      if (!stashFilled) {
-        addLine(true, 'Stash', 'Skipped (not configured)');
-      } else if (stashRes.ok) {
-        addLine(true, 'Stash', 'Connected');
-      } else {
-        addLine(false, 'Stash', formatUserError(stashRes.error));
-      }
     }
 
     // Handle Test Connections
