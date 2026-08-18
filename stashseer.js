@@ -569,32 +569,14 @@ body {
   function createButton() {
     const containerElm = document.createElement('div');
     const dlButtonElm = document.createElement('button');
-    const whisparrButtonElm = document.createElement('button');
-    const stashButtonElm = document.createElement('button');
     const settingsButtonElm = document.createElement('button');
     const statusElm = document.createElement('span');
     containerElm.classList.add('downloadInWhisparr');
     dlButtonElm.innerHTML = `${icons.loading}<span>Loading...</span>`;
     dlButtonElm.classList.add('btn-loading');
 
-    // Add Whisparr button
-    whisparrButtonElm.innerHTML = `${icons.whisparr}<span>Whisparr</span>`;
-    whisparrButtonElm.classList.add('btn-whisparr');
-    whisparrButtonElm.addEventListener('click', () => {
-      const config = getConfig();
-      openInNewTab(config.whisparrBaseUrl);
-    });
-
-    // Add Stash button
-    stashButtonElm.innerHTML = `${icons.stash}<span>Stash</span>`;
-    stashButtonElm.classList.add('btn-stash');
-    stashButtonElm.addEventListener('click', () => {
-      const config = getConfig();
-      openInNewTab(config.localStashRootUrl);
-    });
-
     // Add Settings button
-    settingsButtonElm.innerHTML = `${icons.settings}<span>Settings</span>`;
+    settingsButtonElm.innerHTML = `${icons.settings}<span>StashSeer</span>`;
     settingsButtonElm.classList.add('btn-settings');
     settingsButtonElm.addEventListener('click', () => {
       showSettingsDialog();
@@ -656,12 +638,7 @@ body {
     }
 
     updateStatus('Loading...');
-    const cfg = getConfig();
-    if (!isWhisparrConfigured(cfg)) whisparrButtonElm.style.display = 'none';
-    if (!isStashConfigured(cfg)) stashButtonElm.style.display = 'none';
     containerElm.appendChild(dlButtonElm);
-    containerElm.appendChild(whisparrButtonElm);
-    containerElm.appendChild(stashButtonElm);
     containerElm.appendChild(settingsButtonElm);
     containerElm.appendChild(statusElm);
     return { downloadElm: containerElm, updateStatus };
@@ -722,7 +699,11 @@ body {
 
     // Use escapeHtml to prevent XSS
     content.innerHTML = `
-      <h3 style="margin-top: 0; color: #4d9fff;">Stasharr Settings</h3>
+      <h3 style="margin-top: 0; color: #4d9fff;">StashSeer Settings</h3>
+      <div class="downloadInWhisparr" style="margin-bottom: 1rem;">
+        <button type="button" id="openWhisparrBtn" class="btn-whisparr" style="display:${isWhisparrConfigured(currentConfig) ? 'inline-flex' : 'none'};">${icons.whisparr}<span>Open Whisparr</span></button>
+        <button type="button" id="openStashBtn" class="btn-stash" style="display:${isStashConfigured(currentConfig) ? 'inline-flex' : 'none'};">${icons.stash}<span>Open Stash</span></button>
+      </div>
       <form id="settingsForm">
         <div style="margin-bottom: 1rem;">
           <label style="display: block; margin-bottom: 0.5rem; font-weight: 500;">Whisparr Base URL:</label>
@@ -808,6 +789,8 @@ body {
     const rootFolderCheckboxes = content.querySelector('#rootFolderCheckboxes');
     const qualityProfileSelectRow = content.querySelector('#qualityProfileSelectRow');
     const qualityProfileSelect = content.querySelector('#qualityProfileSelect');
+    content.querySelector('#openWhisparrBtn').addEventListener('click', () => openInNewTab(getConfig().whisparrBaseUrl));
+    content.querySelector('#openStashBtn').addEventListener('click', () => openInNewTab(getConfig().localStashRootUrl));
     const showValidationError = (msg) => {
       validationError.textContent = msg;
       validationError.style.display = msg ? 'block' : 'none';
