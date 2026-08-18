@@ -112,7 +112,7 @@ function normalizeQueueItems(queueRaw) {
   return Array.isArray(queueRaw?.records) ? queueRaw.records : [];
 }
 
-(async function () {
+(function () {
   'use strict';
 
 GM_addStyle(`
@@ -834,6 +834,105 @@ body {
     // Hide Save until test runs successfully
     setSaveVisibility(false);
 
+    function buildTestConfigFromForm(formData) {
+      return {
+        whisparrBaseUrl: formData.get('whisparrBaseUrl'),
+        whisparrApiKey: formData.get('whisparrApiKey'),
+        localStashRootUrl: formData.get('localStashRootUrl'),
+        stashApiKey: formData.get('stashApiKey'),
+        whisparrRootFolders: currentConfig.whisparrRootFolders || [], // Use current saved folders for checkbox state
+        cfAccessClientId: formData.get('cfAccessClientId'),
+        cfAccessClientSecret: formData.get('cfAccessClientSecret'),
+        whisparrNeedsCloudflare: formData.get('whisparrNeedsCloudflare') === 'on',
+        stashNeedsCloudflare: formData.get('stashNeedsCloudflare') === 'on',
+      };
+    }
+
+    async function testWhisparrIfFilled(testConfig, whisparrFilled) {
+      if (!whisparrFilled) return { ok: true, skipped: true };
+      try {
+        const { folders, qualityProfiles } = await testWhisparrConnectionAndFolders(testConfig);
+        return { ok: true, folders, qualityProfiles };
+      } catch (e) {
+        return { ok: false, error: e };
+      }
+    }
+
+    async function testStashIfFilled(testConfig, stashFilled) {
+      if (!stashFilled) return { ok: true, skipped: true };
+      try {
+        await testStashConnection(testConfig);
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, error: e };
+      }
+    }
+
+    function populateWhisparrFolders(folders, currentSelected) {
+      rootFolderCheckboxes.innerHTML = '';
+      for (const f of folders) {
+        const label = document.createElement('label');
+        label.style.cssText = 'display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem; cursor: pointer; margin: 0.25rem 0;';
+        label.style.color = 'white';
+
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.value = f.path;
+        checkbox.checked = currentSelected.includes(f.path);
+        checkbox.style.cssText = 'width: 1.25rem; height: 1.25rem; cursor: pointer;';
+
+        const span = document.createElement('span');
+        span.textContent = f.path;
+
+        label.appendChild(checkbox);
+        label.appendChild(span);
+        rootFolderCheckboxes.appendChild(label);
+      }
+      rootFolderSelectRow.style.display = folders.length ? 'block' : 'none';
+    }
+
+    function populateWhisparrQualityProfiles(profiles, currentProfileId) {
+      qualityProfileSelect.innerHTML = '';
+      for (const p of profiles) {
+        const option = document.createElement('option');
+        option.value = String(p.id);
+        option.textContent = p.name;
+        if (currentProfileId != null && String(currentProfileId) === String(p.id)) {
+          option.selected = true;
+        }
+        qualityProfileSelect.appendChild(option);
+      }
+      qualityProfileSelectRow.style.display = profiles.length ? 'block' : 'none';
+    }
+
+    function renderWhisparrTestResult(whisparrFilled, whisparrRes, addLine) {
+      if (!whisparrFilled) {
+        addLine(true, 'Whisparr', 'Skipped (not configured)');
+        rootFolderSelectRow.style.display = 'none';
+        qualityProfileSelectRow.style.display = 'none';
+        return;
+      }
+      if (!whisparrRes.ok) {
+        addLine(false, 'Whisparr', formatUserError(whisparrRes.error));
+        rootFolderSelectRow.style.display = 'none';
+        qualityProfileSelectRow.style.display = 'none';
+        return;
+      }
+      addLine(true, 'Whisparr', 'Connected');
+      populateWhisparrFolders(whisparrRes.folders, currentConfig.whisparrRootFolders || []);
+      populateWhisparrQualityProfiles(whisparrRes.qualityProfiles, currentConfig.whisparrQualityProfileId);
+    }
+
+    function renderStashTestResult(stashFilled, stashRes, addLine) {
+      if (!stashFilled) {
+        addLine(true, 'Stash', 'Skipped (not configured)');
+      } else if (stashRes.ok) {
+        addLine(true, 'Stash', 'Connected');
+      } else {
+        addLine(false, 'Stash', formatUserError(stashRes.error));
+      }
+    }
+
     // Handle Test Connections
     testBtn.addEventListener('click', async () => {
       testResults.innerHTML = '';
@@ -851,102 +950,18 @@ body {
         testResults.appendChild(line);
       };
       try {
-        // Read form values to build config for testing
-        const formData = new FormData(form);
-        const testConfig = {
-          whisparrBaseUrl: formData.get('whisparrBaseUrl'),
-          whisparrApiKey: formData.get('whisparrApiKey'),
-          localStashRootUrl: formData.get('localStashRootUrl'),
-          stashApiKey: formData.get('stashApiKey'),
-          whisparrRootFolders: currentConfig.whisparrRootFolders || [], // Use current saved folders for checkbox state
-          cfAccessClientId: formData.get('cfAccessClientId'),
-          cfAccessClientSecret: formData.get('cfAccessClientSecret'),
-          whisparrNeedsCloudflare: formData.get('whisparrNeedsCloudflare') === 'on',
-          stashNeedsCloudflare: formData.get('stashNeedsCloudflare') === 'on',
-        };
-        
+        const testConfig = buildTestConfigFromForm(new FormData(form));
         const whisparrFilled = !!(testConfig.whisparrBaseUrl && testConfig.whisparrApiKey);
         const stashFilled = !!(testConfig.localStashRootUrl && testConfig.stashApiKey);
 
         // Run tests only for services that have credentials filled in
         const [whisparrRes, stashRes] = await Promise.all([
-          whisparrFilled
-            ? (async () => {
-                try {
-                  const { folders, qualityProfiles } = await testWhisparrConnectionAndFolders(testConfig);
-                  return { ok: true, folders, qualityProfiles };
-                } catch (e) {
-                  return { ok: false, error: e };
-                }
-              })()
-            : Promise.resolve({ ok: true, skipped: true }),
-          stashFilled
-            ? (async () => {
-                try {
-                  await testStashConnection(testConfig);
-                  return { ok: true };
-                } catch (e) {
-                  return { ok: false, error: e };
-                }
-              })()
-            : Promise.resolve({ ok: true, skipped: true }),
+          testWhisparrIfFilled(testConfig, whisparrFilled),
+          testStashIfFilled(testConfig, stashFilled),
         ]);
 
-        if (!whisparrFilled) {
-          addLine(true, 'Whisparr', 'Skipped (not configured)');
-          rootFolderSelectRow.style.display = 'none';
-          qualityProfileSelectRow.style.display = 'none';
-        } else if (whisparrRes.ok) {
-          addLine(true, 'Whisparr', 'Connected');
-          // Populate folders as checkboxes
-          rootFolderCheckboxes.innerHTML = '';
-          const currentSelected = currentConfig.whisparrRootFolders || [];
-          for (const f of whisparrRes.folders) {
-            const label = document.createElement('label');
-            label.style.cssText = 'display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem; cursor: pointer; margin: 0.25rem 0;';
-            label.style.color = 'white';
-
-            const checkbox = document.createElement('input');
-            checkbox.type = 'checkbox';
-            checkbox.value = f.path;
-            checkbox.checked = currentSelected.includes(f.path);
-            checkbox.style.cssText = 'width: 1.25rem; height: 1.25rem; cursor: pointer;';
-
-            const span = document.createElement('span');
-            span.textContent = f.path;
-
-            label.appendChild(checkbox);
-            label.appendChild(span);
-            rootFolderCheckboxes.appendChild(label);
-          }
-          rootFolderSelectRow.style.display = whisparrRes.folders.length ? 'block' : 'none';
-
-          // Populate quality profiles as a select
-          qualityProfileSelect.innerHTML = '';
-          const currentProfileId = currentConfig.whisparrQualityProfileId;
-          for (const p of whisparrRes.qualityProfiles) {
-            const option = document.createElement('option');
-            option.value = String(p.id);
-            option.textContent = p.name;
-            if (currentProfileId != null && String(currentProfileId) === String(p.id)) {
-              option.selected = true;
-            }
-            qualityProfileSelect.appendChild(option);
-          }
-          qualityProfileSelectRow.style.display = whisparrRes.qualityProfiles.length ? 'block' : 'none';
-        } else {
-          addLine(false, 'Whisparr', formatUserError(whisparrRes.error));
-          rootFolderSelectRow.style.display = 'none';
-          qualityProfileSelectRow.style.display = 'none';
-        }
-
-        if (!stashFilled) {
-          addLine(true, 'Stash', 'Skipped (not configured)');
-        } else if (stashRes.ok) {
-          addLine(true, 'Stash', 'Connected');
-        } else {
-          addLine(false, 'Stash', formatUserError(stashRes.error));
-        }
+        renderWhisparrTestResult(whisparrFilled, whisparrRes, addLine);
+        renderStashTestResult(stashFilled, stashRes, addLine);
 
         // Allow Save when at least one service is configured+OK, and root folders selected if Whisparr is configured+OK
         const updateSaveButton = () => {
