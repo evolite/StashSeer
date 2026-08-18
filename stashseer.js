@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         StashSeer
 // @namespace    http://tampermonkey.net/
-// @version      0.5.0
+// @version      0.5.1
 // @description  Integration between StashDB, Whisparr, and Stash - adds download/monitor/play buttons to StashDB scene pages and scene cards
 // @author       AI Guided
 // @match        https://stashdb.org/
@@ -69,6 +69,10 @@ const SEARCH_TRIGGER_DELAY_MS = 500;
 const DEFAULT_QUALITY_PROFILE_ID = 1;
 const MAX_ELEMENT_WAIT_MS = 10000; // 10 seconds max wait for DOM elements
 const QUEUE_POLL_INTERVAL_MS = 3000; // Poll Whisparr queue
+const WHISPARR_LOOKUP_FOUND_TTL_MS = 45000; // Cache a found Whisparr scene this long
+const WHISPARR_LOOKUP_MISS_TTL_MS = 300000; // Cache "not in Whisparr" this long
+const STASH_LOOKUP_FOUND_TTL_MS = 300000; // Cache a confirmed Stash import this long
+const STASH_LOOKUP_MISS_TTL_MS = 30000; // Cache "not in Stash" briefly
 const STASHDB_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Error handler is defined later inside the IIFE to access `icons`
@@ -1319,10 +1323,52 @@ body {
     QueuePollingManager.startPolling(movieId, updateStatus);
   }
 
+  /** In-memory cache for per-scene Whisparr/Stash lookups, keyed by stashId.
+   * stashdb.org never hard-reloads during normal navigation (React just
+   * remounts SceneCard nodes), so a module-level cache survives across
+   * "page" changes without needing GM-persisted storage. Caches the promise
+   * (not just the resolved value) so concurrent card checks for the same
+   * stashId dogpile onto one in-flight request instead of firing duplicates. */
+  const AvailabilityCache = {
+    whisparrLookup: new Map(), // stashId -> { promise, expiresAt }
+    stashLookup: new Map(), // stashId -> { promise, expiresAt }
+
+    _cached(map, key, fetcher, ttlFor) {
+      const entry = map.get(key);
+      if (entry && Date.now() < entry.expiresAt) {
+        return entry.promise;
+      }
+      const promise = fetcher().then((result) => {
+        map.set(key, { promise, expiresAt: Date.now() + ttlFor(result) });
+        return result;
+      }).catch((error) => {
+        map.delete(key);
+        throw error;
+      });
+      // Placeholder so concurrent callers dogpile onto the in-flight request;
+      // real TTL is set once it resolves (see .then above).
+      map.set(key, { promise, expiresAt: Date.now() + Math.min(WHISPARR_LOOKUP_FOUND_TTL_MS, STASH_LOOKUP_MISS_TTL_MS) });
+      return promise;
+    },
+
+    getWhisparrScene(stashId, fetcher) {
+      return this._cached(this.whisparrLookup, stashId, fetcher,
+        (result) => (Array.isArray(result) && result.length > 0 ? WHISPARR_LOOKUP_FOUND_TTL_MS : WHISPARR_LOOKUP_MISS_TTL_MS));
+    },
+    invalidateWhisparrScene(stashId) {
+      this.whisparrLookup.delete(stashId);
+    },
+
+    getStashSceneId(stashId, fetcher) {
+      return this._cached(this.stashLookup, stashId, fetcher,
+        (result) => (result ? STASH_LOOKUP_FOUND_TTL_MS : STASH_LOOKUP_MISS_TTL_MS));
+    },
+  };
+
   /** Check if a scene exists in local Stash. */
   async function checkStashAvailability(stashId) {
     try {
-      const localStashSceneId = await getLocalStashSceneIdByStashId(stashId);
+      const localStashSceneId = await AvailabilityCache.getStashSceneId(stashId, () => getLocalStashSceneIdByStashId(stashId));
       return localStashSceneId;
     } catch (error) {
       ErrorHandler.logError('Stash availability check', error);
@@ -1706,6 +1752,7 @@ body {
         const item = queue.find((q) => q.movieId === movieId);
         if (!item) {
           clearInterval(intervalId);
+          AvailabilityCache.invalidateWhisparrScene(stashId);
           const scene = await checkWhisparrStatus(stashId);
           await renderAvailabilityBadge(stashId, scene, updateStatus);
           return;
@@ -1720,8 +1767,10 @@ body {
 
   /** Fetch Whisparr movie by stashId and attach queue status. */
   async function fetchSceneWithQueueStatus(stashId) {
-    const scenes = await fetchWhisparr('/movie');
-    
+    // Whisparr's /movie endpoint supports a server-side ?stashId= filter -
+    // no need to fetch and search the entire library per scene.
+    const scenes = await AvailabilityCache.getWhisparrScene(stashId, () => fetchWhisparr(`/movie?stashId=${encodeURIComponent(stashId)}`));
+
     if (!Array.isArray(scenes)) {
       ErrorHandler.logError('Invalid scenes response', new Error('Expected array'));
       return null;
@@ -1788,6 +1837,7 @@ body {
         }
       }, SEARCH_TRIGGER_DELAY_MS);
 
+      AvailabilityCache.invalidateWhisparrScene(stashId);
       return newScene;
     } catch (error) {
       ErrorHandler.logError('Adding monitored scene to Whisparr', error);
@@ -1854,6 +1904,7 @@ body {
       }, SEARCH_TRIGGER_DELAY_MS);
     }
 
+    AvailabilityCache.invalidateWhisparrScene(whisparrScene.stashId);
     return result;
   }
 
