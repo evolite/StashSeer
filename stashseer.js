@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         StashSeer
 // @namespace    http://tampermonkey.net/
-// @version      0.4.4
+// @version      0.5.0
 // @description  Integration between StashDB, Whisparr, and Stash - adds download/monitor/play buttons to StashDB scene pages and scene cards
 // @author       AI Guided
 // @match        https://stashdb.org/
@@ -293,15 +293,25 @@ body {
   text-decoration: underline;
 }
 
-.stashseer-card-btn {
-  margin-top: 0.35rem;
+.stashseer-card-badge {
+  position: absolute;
+  bottom: 0.35rem;
+  right: 0.35rem;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 9999px;
+  background: rgba(55, 65, 81, 0.9);
+  color: #fff;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.5);
+  cursor: pointer;
 }
-
-.stashseer-card-btn button {
-  height: 1.75em;
-  padding: 0.2em 0.5em;
-  font-size: 0.8rem;
-}
+.stashseer-card-badge svg { width: 0.9em; height: 0.9em; fill: currentColor; }
+.stashseer-card-badge.stashseer-badge-ok { background: rgba(21, 128, 61, 0.9); }
+.stashseer-card-badge.stashseer-badge-error { background: rgba(185, 28, 28, 0.9); }
 
 `);
 
@@ -644,29 +654,30 @@ body {
     return { downloadElm: containerElm, updateStatus };
   }
 
-  /** Create a minimal action button for scene cards (no Whisparr/Stash/Settings buttons). */
+  /** Small circular "+" badge for the bottom-right corner of a SceneCard's
+   * preview image (stashscout-style), instead of a text button in the
+   * footer. */
   function createCardButton() {
-    const containerElm = document.createElement('div');
-    const dlButtonElm = document.createElement('button');
-    containerElm.classList.add('downloadInWhisparr', 'stashseer-card-btn');
-    dlButtonElm.innerHTML = `${icons.loading}<span>...</span>`;
-    dlButtonElm.classList.add('btn-loading');
-    containerElm.appendChild(dlButtonElm);
+    const badge = document.createElement('div');
+    badge.className = 'stashseer-card-badge';
+    badge.innerHTML = icons.loading;
 
     let lastOnClickValue;
-
     function updateStatus(newStatus) {
-      if (typeof newStatus === 'string') return;
-      if (newStatus.button !== undefined) dlButtonElm.innerHTML = newStatus.button;
-      if (newStatus.className !== undefined) dlButtonElm.className = newStatus.className;
+      if (typeof newStatus !== 'object') return;
+      if (newStatus.button !== undefined) badge.innerHTML = newStatus.button;
+      if (newStatus.title !== undefined) badge.title = newStatus.title;
+      if (newStatus.stateClass !== undefined) {
+        badge.classList.remove('stashseer-badge-ok', 'stashseer-badge-error');
+        if (newStatus.stateClass) badge.classList.add(newStatus.stateClass);
+      }
       if (newStatus.onClick !== undefined) {
-        if (lastOnClickValue) dlButtonElm.removeEventListener('click', lastOnClickValue);
-        dlButtonElm.addEventListener('click', newStatus.onClick);
-        lastOnClickValue = newStatus.onClick;
+        if (lastOnClickValue) badge.removeEventListener('click', lastOnClickValue);
+        lastOnClickValue = newStatus.onClick || null;
+        if (lastOnClickValue) badge.addEventListener('click', lastOnClickValue);
       }
     }
-
-    return { downloadElm: containerElm, updateStatus };
+    return { downloadElm: badge, updateStatus };
   }
 
   /** Show the settings dialog for API keys and URLs. */
@@ -1036,7 +1047,7 @@ body {
     parentElement.appendChild(downloadElm);
   }
 
-  /** Inject a card button into a single unprocessed SceneCard. */
+  /** Inject a corner badge onto a single unprocessed SceneCard's image. */
   function processSceneCard(card) {
     card.dataset.stashseerProcessed = 'true';
     const imageLink = card.querySelector('.SceneCard-image');
@@ -1044,12 +1055,11 @@ body {
     const href = imageLink.getAttribute('href') || '';
     const stashId = href.split('/scenes/')[1];
     if (!Validator.isValidStashId(stashId)) return;
-    const footer = card.querySelector('.card-footer');
-    if (!footer) return;
     const { downloadElm, updateStatus } = createCardButton();
-    footer.appendChild(downloadElm);
-    checkIfAvailable(stashId, updateStatus).catch((err) => {
-      ErrorHandler.logError('Card button availability check', err);
+    imageLink.style.position ||= 'relative';
+    imageLink.appendChild(downloadElm);
+    checkAvailabilityBadge(stashId, updateStatus).catch((err) => {
+      ErrorHandler.logError('Card badge availability check', err);
     });
   }
 
@@ -1582,6 +1592,130 @@ body {
     } catch (error) {
       ErrorHandler.handleApiError('checking scene in Whisparr', error, updateStatus);
     }
+  }
+
+  /** SceneCard badge (grid/search/browse pages): same state machine as
+   * checkIfAvailable, rendered as icon + hover title on the card's corner
+   * badge instead of button text/color. */
+  async function checkAvailabilityBadge(stashId, updateStatus) {
+    const cfg = getConfig();
+    const stashEnabled = isStashConfigured(cfg);
+    const whisparrEnabled = isWhisparrConfigured(cfg);
+
+    if (!stashEnabled && !whisparrEnabled) {
+      updateStatus({ button: icons.settings, title: 'StashSeer: open Settings to configure Whisparr or Stash', stateClass: '', onClick: () => showSettingsDialog() });
+      return;
+    }
+
+    if (stashEnabled) {
+      updateStatus({ button: icons.loading, title: 'StashSeer: checking Stash...', stateClass: '', onClick: null });
+      const localStashSceneId = await checkStashAvailability(stashId);
+      if (localStashSceneId) {
+        const stashUrl = `${cfg.localStashRootUrl}/scenes/${localStashSceneId}`;
+        updateStatus({ button: icons.play, title: 'StashSeer: play in Stash', stateClass: 'stashseer-badge-ok', onClick: () => openInNewTab(stashUrl) });
+        return;
+      }
+    }
+
+    if (!whisparrEnabled) {
+      updateStatus({ button: icons.monitor, title: 'StashSeer: not in Stash', stateClass: '', onClick: null });
+      return;
+    }
+
+    updateStatus({ button: icons.loading, title: 'StashSeer: checking Whisparr...', stateClass: '', onClick: null });
+
+    try {
+      const scene = await checkWhisparrStatus(stashId);
+      await renderAvailabilityBadge(stashId, scene, updateStatus);
+    } catch (error) {
+      ErrorHandler.logError('Card badge availability check', error);
+      updateStatus({ button: icons.error, title: `StashSeer: ${formatUserError(error)}`, stateClass: 'stashseer-badge-error', onClick: null });
+    }
+  }
+
+  async function renderAvailabilityBadge(stashId, scene, updateStatus) {
+    if (scene?.hasFile) {
+      const localStashSceneId = await getLocalStashSceneId(scene).catch((error) => {
+        ErrorHandler.logError('Card badge Stash lookup', error);
+        return undefined;
+      });
+      if (localStashSceneId) {
+        const stashUrl = `${getConfig().localStashRootUrl}/scenes/${localStashSceneId}`;
+        updateStatus({ button: icons.play, title: 'StashSeer: play in Stash', stateClass: 'stashseer-badge-ok', onClick: () => openInNewTab(stashUrl) });
+      } else {
+        updateStatus({ button: icons.monitor, title: 'StashSeer: downloaded (in Whisparr)', stateClass: 'stashseer-badge-ok', onClick: null });
+      }
+      return;
+    }
+
+    if (scene?.queueStatus) {
+      pollAvailabilityBadgeQueue(stashId, scene.id, updateStatus);
+      return;
+    }
+
+    if (scene && !scene.monitored) {
+      updateStatus({
+        button: icons.deleted,
+        title: 'StashSeer: previously added - click to re-enable monitoring',
+        stateClass: '',
+        onClick: async () => {
+          updateStatus({ button: icons.loading, title: 'StashSeer: enabling monitoring...', onClick: null });
+          try {
+            const updated = await monitorScene(true, scene);
+            await renderAvailabilityBadge(stashId, updated, updateStatus);
+          } catch (error) {
+            updateStatus({ button: icons.error, title: `StashSeer: ${formatUserError(error)}`, stateClass: 'stashseer-badge-error', onClick: null });
+          }
+        },
+      });
+      return;
+    }
+
+    if (scene?.monitored) {
+      updateStatus({ button: icons.monitor, title: 'StashSeer: monitored in Whisparr', stateClass: 'stashseer-badge-ok', onClick: null });
+      return;
+    }
+
+    updateStatus({
+      button: icons.download,
+      title: 'StashSeer: add to Whisparr',
+      stateClass: '',
+      onClick: async () => {
+        updateStatus({ button: icons.loading, title: 'StashSeer: adding to Whisparr...', onClick: null });
+        try {
+          const added = await ensureSceneAddedAsMonitored(stashId);
+          await renderAvailabilityBadge(stashId, added, updateStatus);
+        } catch (error) {
+          updateStatus({ button: icons.error, title: `StashSeer: ${formatUserError(error)}`, stateClass: 'stashseer-badge-error', onClick: null });
+        }
+      },
+    });
+  }
+
+  /** Lightweight queue-progress poll for a card badge - simpler than
+   * QueuePollingManager (no cross-navigation registry, no timeout); reuses
+   * its pure progress-percent math. ponytail: no hard stop past Whisparr's
+   * own queue lifetime, and multiple cards can each run one of these - add a
+   * shared registry like QueuePollingManager's if that becomes a problem. */
+  function pollAvailabilityBadgeQueue(stashId, movieId, updateStatus) {
+    updateStatus({ button: icons.loading, title: 'StashSeer: downloading...', onClick: null });
+    const intervalId = setInterval(async () => {
+      try {
+        const queueRaw = await fetchWhisparr('/queue/details?all=true');
+        const queue = Array.isArray(queueRaw) ? queueRaw : (Array.isArray(queueRaw?.records) ? queueRaw.records : []);
+        const item = queue.find((q) => q.movieId === movieId);
+        if (!item) {
+          clearInterval(intervalId);
+          const scene = await checkWhisparrStatus(stashId);
+          await renderAvailabilityBadge(stashId, scene, updateStatus);
+          return;
+        }
+        const progress = QueuePollingManager.calculateProgress(item);
+        updateStatus({ button: icons.loading, title: `StashSeer: downloading - ${progress.label}` });
+      } catch (error) {
+        ErrorHandler.logError('Card badge queue polling', error);
+      }
+    }, QUEUE_POLL_INTERVAL_MS);
   }
 
   /** Fetch Whisparr movie by stashId and attach queue status. */
