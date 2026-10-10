@@ -1,0 +1,49 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CURL_OPTS: "-fsSL --http1.1 --retry 5 --retry-all-errors --retry-delay 3"
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Parse version
+        id: ver
+        run: echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+
+      - name: Bump @version in userscript
+        run: |
+          sed -i "s|^// @version .*|// @version      ${{ steps.ver.outputs.version }}|" stashseer.js
+
+      - name: Commit version bump
+        run: |
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git add stashseer.js
+          git diff --staged --quiet || git commit -m "Bump version to ${{ steps.ver.outputs.version }}"
+          git push origin HEAD:master
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NOTES="Release $GITHUB_REF_NAME"
+          gh release delete "$GITHUB_REF_NAME" --yes 2>/dev/null || true
+          gh release create "$GITHUB_REF_NAME" stashseer.js --title "$GITHUB_REF_NAME" --notes "$NOTES"
+
+      - name: Upload userscript asset
+        run: |
+          curl $CURL_OPTS -X POST \
+            -H "Authorization: token ${{ secrets.CODEBERG_TOKEN }}" \
+            -H "Content-Type: application/javascript" \
+            "https://codeberg.org/api/v1/repos/surging9143/StashSeer/releases/${{ steps.release.outputs.id }}/assets?name=stashseer.js" \
+            --data-binary "@stashseer.js"
