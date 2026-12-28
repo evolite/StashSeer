@@ -1,6 +1,6 @@
 # StashSeer
 
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/evolite/StashSeer/badge)](https://scorecard.dev/viewer/?uri=github.com/evolite/StashSeer)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/evolite/StashSeer/badge)](https://scorecard.dev/viewer/?uri=github.com/evolite/StashSeer) [![Quality gate](https://sonar.slashdir.net/api/project_badges/measure?project=StashSeer&metric=alert_status&token=sqb_3e485e7ea8412904a2955ed7912e1402a3686460)](https://sonar.slashdir.net/dashboard?id=StashSeer) [![Security rating](https://sonar.slashdir.net/api/project_badges/measure?project=StashSeer&metric=security_rating&token=sqb_3e485e7ea8412904a2955ed7912e1402a3686460)](https://sonar.slashdir.net/dashboard?id=StashSeer)
 
 Tampermonkey script for StashDB integration with Whisparr (v3 only) and/or Stash.
 
