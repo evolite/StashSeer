@@ -1,5 +1,7 @@
 # StashSeer
 
+[![CodeQL](https://github.com/evolite/StashSeer/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/evolite/StashSeer/security/code-scanning) [![Dependabot enabled](https://img.shields.io/badge/Dependabot-enabled-brightgreen?logo=dependabot)](https://github.com/evolite/StashSeer/network/updates) [![License](https://img.shields.io/github/license/evolite/StashSeer)](https://github.com/evolite/StashSeer/blob/master/LICENSE)
+
 Tampermonkey script for StashDB integration with Whisparr (v3 only) and/or Stash.
 
 Adds buttons to StashDB to download content with Whisparr. Auto-checks if scenes already exist in local Stash. Works with either service independently — configure just one or both.
