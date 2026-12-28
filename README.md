@@ -1,6 +1,6 @@
 # StashSeer
 
-[![CodeQL](https://github.com/evolite/StashSeer/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/evolite/StashSeer/actions/workflows/github-code-scanning/codeql) [![Dependabot enabled](https://img.shields.io/badge/Dependabot-enabled-brightgreen?logo=dependabot)](https://github.com/evolite/StashSeer/security) [![License](https://img.shields.io/github/license/evolite/StashSeer)](https://github.com/evolite/StashSeer/blob/master/LICENSE)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/evolite/StashSeer/badge)](https://scorecard.dev/viewer/?uri=github.com/evolite/StashSeer)
 
 Tampermonkey script for StashDB integration with Whisparr (v3 only) and/or Stash.
 
